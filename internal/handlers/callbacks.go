@@ -1,0 +1,252 @@
+package handlers
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/httpsms/telegram-bot/internal/fsm"
+	"github.com/httpsms/telegram-bot/internal/services"
+	tb "gopkg.in/telebot.v4"
+)
+
+type CallbackHandler struct {
+	bot      *tb.Bot
+	supabase *services.SupabaseClient
+	fsm      *fsm.Manager
+	admin    *AdminHandler
+}
+
+func NewCallbackHandler(bot *tb.Bot, supabase *services.SupabaseClient, fsm *fsm.Manager, admin *AdminHandler) *CallbackHandler {
+	return &CallbackHandler{
+		bot:      bot,
+		supabase: supabase,
+		fsm:      fsm,
+		admin:    admin,
+	}
+}
+
+func (h *CallbackHandler) RegisterRoutes() {
+	h.bot.Handle(tb.OnCallback, h.handleCallback)
+}
+
+// callbackRoute is the resolved target for one callback payload.
+type callbackRoute struct {
+	// admin marks the operator-facing routes. The admin commands are all
+	// registered through GuardAdmin, but telebot stores handlers by event name:
+	// every inline button arrives at the single tb.OnCallback handler here.
+	// Without this flag the admin views were only protected on the command
+	// path, and any Telegram user who could see or guess a payload could page
+	// through organisations, products and imports.
+	admin   bool
+	handler func(tb.Context, string) error
+}
+
+// routeFor classifies a callback payload. It is deliberately free of any
+// request state so the authorization matrix can be tested directly.
+func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
+	switch {
+	// telebot stores handlers in a map keyed by event name, so tb.OnCallback has
+	// exactly one handler and every callback must be dispatched from here. The
+	// admin views own the organisation callbacks.
+	case strings.HasPrefix(data, "orgs:"), strings.HasPrefix(data, "org:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOrgCallback}, true
+	case strings.HasPrefix(data, services.CallbackLead+":"):
+		// Not gated: this is the button the recipient presses, and they are by
+		// definition not an operator.
+		return callbackRoute{handler: h.admin.handleLeadCallback}, true
+	case strings.HasPrefix(data, "imp:"):
+		return callbackRoute{admin: true, handler: h.admin.handleImportCallback}, true
+	case strings.HasPrefix(data, cbProductList+":"),
+		strings.HasPrefix(data, cbProductItem+":"),
+		strings.HasPrefix(data, "proddup:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductCallback}, true
+	case strings.HasPrefix(data, "company:"):
+		return callbackRoute{handler: h.handleCompanySelect}, true
+	case strings.HasPrefix(data, "med:"):
+		return callbackRoute{handler: h.handleMedicineSelect}, true
+	case strings.HasPrefix(data, "tmpl:"):
+		return callbackRoute{handler: h.handleTemplateSelect}, true
+	case strings.HasPrefix(data, "confirm:"):
+		return callbackRoute{handler: h.handleConfirm}, true
+	case data == "med_done":
+		return callbackRoute{handler: func(c tb.Context, _ string) error { return h.handleMedDone(c) }}, true
+	case data == "cancel":
+		return callbackRoute{handler: func(c tb.Context, _ string) error { return h.handleCancel(c) }}, true
+	default:
+		return callbackRoute{}, false
+	}
+}
+
+func (h *CallbackHandler) handleCallback(c tb.Context) error {
+	data := c.Callback().Data
+
+	route, ok := h.routeFor(data)
+	if !ok {
+		return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})
+	}
+	if route.admin && !h.admin.authz.IsAdmin(context.Background(), c.Sender().ID) {
+		return c.Respond(&tb.CallbackResponse{Text: "Not authorized", ShowAlert: true})
+	}
+	return route.handler(c, data)
+}
+
+func (h *CallbackHandler) handleCompanySelect(c tb.Context, data string) error {
+	companyID := strings.TrimPrefix(data, "company:")
+	ctx := context.Background()
+
+	userID := c.Sender().ID
+	if err := h.fsm.UpdateData(ctx, userID, "company_id", companyID); err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Error"})
+	}
+
+	company, err := h.supabase.GetCompanyByInviteCode(ctx, companyID)
+	if err != nil || company == nil {
+		companies, _ := h.supabase.ListCompanies(ctx)
+		for _, comp := range companies {
+			if comp.ID == companyID {
+				company = &comp
+				break
+			}
+		}
+	}
+
+	if company == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Company not found"})
+	}
+
+	return c.Respond(&tb.CallbackResponse{
+		Text: fmt.Sprintf("Selected: %s", company.Name),
+	})
+}
+
+func (h *CallbackHandler) handleMedicineSelect(c tb.Context, data string) error {
+	medicineID := strings.TrimPrefix(data, "med:")
+	ctx := context.Background()
+	userID := c.Sender().ID
+
+	fsmState, err := h.fsm.GetState(ctx, userID)
+	if err != nil || fsmState == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "No active flow"})
+	}
+
+	// Toggle medicine in selection
+	selectedStr := fsmState.Data["selected_medicines"]
+	var selected []string
+	if selectedStr != "" {
+		selected = strings.Split(selectedStr, ",")
+	}
+
+	found := false
+	for i, id := range selected {
+		if id == medicineID {
+			selected = append(selected[:i], selected[i+1:]...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		selected = append(selected, medicineID)
+	}
+
+	fsmState.Data["selected_medicines"] = strings.Join(selected, ",")
+	if err := h.fsm.SetState(ctx, userID, fsmState.State, fsmState.Data, fsmState.Step); err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Error"})
+	}
+
+	return c.Respond(&tb.CallbackResponse{Text: "Updated"})
+}
+
+func (h *CallbackHandler) handleMedDone(c tb.Context) error {
+	ctx := context.Background()
+	userID := c.Sender().ID
+
+	fsmState, err := h.fsm.GetState(ctx, userID)
+	if err != nil || fsmState == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "No active flow"})
+	}
+
+	selectedStr := fsmState.Data["selected_medicines"]
+	if selectedStr == "" {
+		return c.Respond(&tb.CallbackResponse{Text: "No medicines selected"})
+	}
+
+	fsmState.Data["medicine_ids"] = selectedStr
+	fsmState.Step = 3
+	if err := h.fsm.SetState(ctx, userID, fsmState.State, fsmState.Data, fsmState.Step); err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Error"})
+	}
+
+	return c.Respond(&tb.CallbackResponse{Text: "Medicines selected. Choose template:"})
+}
+
+func (h *CallbackHandler) handleTemplateSelect(c tb.Context, data string) error {
+	templateName := strings.TrimPrefix(data, "tmpl:")
+	ctx := context.Background()
+	userID := c.Sender().ID
+
+	fsmState, err := h.fsm.GetState(ctx, userID)
+	if err != nil || fsmState == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "No active flow"})
+	}
+
+	fsmState.Data["template"] = templateName
+	fsmState.Step = 4
+	if err := h.fsm.SetState(ctx, userID, fsmState.State, fsmState.Data, fsmState.Step); err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Error"})
+	}
+
+	return c.Respond(&tb.CallbackResponse{Text: fmt.Sprintf("Template: %s selected. Preview? (yes/no)", templateName)})
+}
+
+func (h *CallbackHandler) handleConfirm(c tb.Context, data string) error {
+	parts := strings.Split(strings.TrimPrefix(data, "confirm:"), ":")
+	if len(parts) != 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "Invalid"})
+	}
+
+	action := parts[0]
+	response := parts[1]
+	ctx := context.Background()
+	userID := c.Sender().ID
+
+	fsmState, err := h.fsm.GetState(ctx, userID)
+	if err != nil || fsmState == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "No active flow"})
+	}
+
+	if response == "no" {
+		h.fsm.ClearState(ctx, userID)
+		return c.Respond(&tb.CallbackResponse{Text: "Cancelled"})
+	}
+
+	// For compose flow, advance the step
+	switch fsmState.State {
+	case fsm.StateComposeCampaign:
+		if action == "compose" {
+			fsmState.Step++
+			if fsmState.Step == 4 {
+				fsmState.Step = 5
+			} else if fsmState.Step == 5 {
+				fsmState.Step = 6
+			}
+			if err := h.fsm.SetState(ctx, userID, fsmState.State, fsmState.Data, fsmState.Step); err != nil {
+				return c.Respond(&tb.CallbackResponse{Text: "Error"})
+			}
+			if fsmState.Step == 4 {
+				return c.Respond(&tb.CallbackResponse{Text: "Enter recipient filter (all, region:Addis, tag:pharmacy):"})
+			}
+			if fsmState.Step == 6 {
+				return c.Respond(&tb.CallbackResponse{Text: "Confirm sending campaign? (yes/no)"})
+			}
+		}
+	}
+
+	return c.Respond(&tb.CallbackResponse{Text: "Confirmed"})
+}
+
+func (h *CallbackHandler) handleCancel(c tb.Context) error {
+	ctx := context.Background()
+	h.fsm.ClearState(ctx, c.Sender().ID)
+	return c.Respond(&tb.CallbackResponse{Text: "Cancelled"})
+}

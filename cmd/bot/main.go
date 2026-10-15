@@ -1,0 +1,358 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/httpsms/telegram-bot/internal/authz"
+	"github.com/httpsms/telegram-bot/internal/config"
+	"github.com/httpsms/telegram-bot/internal/fsm"
+	"github.com/httpsms/telegram-bot/internal/handlers"
+	"github.com/httpsms/telegram-bot/internal/migrations"
+	"github.com/httpsms/telegram-bot/internal/services"
+	tb "gopkg.in/telebot.v4"
+)
+
+// updateKind names the update for the dedupe log, so a duplicate can be traced
+// to the command that produced it. telebot's Update has no single "type" field,
+// so the populated member is inspected.
+func updateKind(u tb.Update) string {
+	switch {
+	case u.Message != nil:
+		return "message"
+	case u.EditedMessage != nil:
+		return "edited_message"
+	case u.Callback != nil:
+		return "callback_query"
+	case u.InlineResult != nil:
+		return "inline_result"
+	default:
+		return "other"
+	}
+}
+
+func main() {
+	// Load configuration
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("Config error: %v", err)
+	}
+
+	// Initialize services
+	supabase, err := services.NewSupabaseClient(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("Supabase error: %v", err)
+	}
+	defer supabase.Close()
+
+	// The bot owns tables the API's automigrate does not create, so apply any
+	// outstanding schema migrations before wiring up handlers.
+	if err := migrations.Run(context.Background(), supabase.Pool()); err != nil {
+		log.Fatalf("migrations: %v", err)
+	}
+
+	// The bot and the httpSMS API share a database but nothing seeded the API
+	// user; without it every send fails x-api-key auth with 401.
+	if err := supabase.EnsureAPIUser(context.Background(), cfg.EventsQueueUserID, cfg.HTTPSMSAPIKey); err != nil {
+		log.Printf("WARNING: could not prepare the httpSMS API user: %v", err)
+	}
+	supabase.WarnIfCannotSend(context.Background())
+
+	// Admin authorisation is set up before the bot exists: seeding the staff
+	// table must not depend on Telegram being reachable, or a Telegram outage
+	// would leave the deployment with no way to administer itself.
+	authorizer := authz.New(supabase, authz.ParseIDList(cfg.AdminIDs))
+	if err := authorizer.SeedStaff(context.Background()); err != nil {
+		log.Printf("could not load the admin list: %v", err)
+	}
+	if len(authz.ParseIDList(cfg.AdminIDs)) == 0 {
+		log.Println("WARNING: ADMIN_TELEGRAM_IDS is not set; admin commands are unavailable")
+	}
+
+	httpsms := services.NewHTTPSMSClient(cfg.HTTPSMSAPIURL, cfg.HTTPSMSAPIKey, cfg.HTTPSMSFrom)
+
+	// Redis holds conversation state. If it is unreachable the bot still runs,
+	// with state kept in memory instead: losing state on restart is far better
+	// than being offline entirely.
+	fsmStore, closeStore := newFSMStore(cfg.RedisURL)
+	defer closeStore()
+
+	// Initialize FSM manager
+	fsmManager := fsm.NewManager(fsmStore)
+	if !fsmManager.Shared() {
+		log.Println("WARNING: running with in-memory conversation state; " +
+			"multi-step flows reset on restart until REDIS_URL is valid")
+	}
+
+	listenAddr := net.JoinHostPort(cfg.HostBot, strconv.Itoa(cfg.PortBot))
+
+	// Render assigns the public hostname only after a service exists, and it
+	// changes if the service is recreated. A hand-set URL therefore goes stale
+	// silently, so prefer Render's authoritative value whenever it is present.
+	webhookURL := strings.TrimSpace(cfg.TelegramWebhook)
+	if base := strings.TrimRight(os.Getenv("RENDER_EXTERNAL_URL"), "/"); base != "" {
+		derived := base + "/telegram/webhook"
+		if derived != webhookURL {
+			log.Printf("using RENDER_EXTERNAL_URL for webhook (configured value was %q): %s", webhookURL, derived)
+		}
+		webhookURL = derived
+	} else if err := validateWebhookURL(webhookURL); err != nil {
+		log.Fatalf("TELEGRAM_WEBHOOK_URL is not usable and RENDER_EXTERNAL_URL is not set: %v", err)
+	}
+
+	// Create bot
+	bot, err := tb.NewBot(tb.Settings{
+		Token:  cfg.TelegramToken,
+		Poller: &tb.Webhook{Listen: listenAddr, Endpoint: &tb.WebhookEndpoint{PublicURL: webhookURL}},
+	})
+	if err != nil {
+		log.Fatalf("Bot error: %v", err)
+	}
+
+	// Middleware must be registered before routes: v4 applies the global
+	// chain to handlers at Handle() time. Drop updates with no sender
+	// instead of panicking on malformed payloads.
+	bot.Use(func(next tb.HandlerFunc) tb.HandlerFunc {
+		return func(c tb.Context) error {
+			if c.Sender() == nil {
+				return nil
+			}
+			ctx := context.Background()
+			ctx = context.WithValue(ctx, "user_id", c.Sender().ID)
+			c.Set("ctx", ctx)
+			return next(c)
+		}
+	})
+
+	// Telegram redelivers any update it does not get a 2xx for within about 60
+	// seconds. The send path used to run inside the webhook handler, so a long
+	// campaign held the request open far past that window and the redelivery
+	// started a second identical campaign to the same recipients.
+	//
+	// Claiming the update id here, before any handler runs, makes a redelivery
+	// a no-op. The claim is recorded even when the handler subsequently fails,
+	// which is the right trade: a handler that genuinely threw is retried by
+	// the operator, whereas a long-running one must not silently run twice.
+	bot.Use(func(next tb.HandlerFunc) tb.HandlerFunc {
+		return func(c tb.Context) error {
+			raw := c.Update().ID
+			if raw == 0 {
+				return next(c)
+			}
+			updateID := int64(raw)
+
+			claimCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+
+			fresh, err := supabase.ClaimTelegramUpdate(claimCtx, updateID, updateKind(c.Update()))
+			if err != nil {
+				// Fail open: a database hiccup must not make the bot deaf. The
+				// cost is a possible duplicate, which is cheaper than dropping
+				// every command while the database recovers.
+				log.Printf("could not claim update %d, processing anyway: %v", updateID, err)
+				return next(c)
+			}
+			if !fresh {
+				log.Printf("ignoring duplicate update %d", updateID)
+				return nil
+			}
+
+			if err := next(c); err != nil {
+				return err
+			}
+			if err := supabase.MarkTelegramUpdateApplied(claimCtx, updateID); err != nil {
+				log.Printf("could not mark update %d applied: %v", updateID, err)
+			}
+			return nil
+		}
+	})
+
+	// The direct-message sender, for the Telegram channel. It carries the shared
+	// pacer and daily cap, so it is built once.
+	telegramSender := services.NewTelegramSender(bot, cfg.TelegramDailyMax)
+
+	// File storage for licences and product photos. A failure here is not fatal:
+	// the catalogue, campaigns and contact lists all work without it, so the
+	// bot starts and simply refuses uploads with a clear message.
+	var r2 *services.R2Client
+	if r2Client, err := services.NewR2Client(cfg.R2AccountID, cfg.R2AccessKey,
+		cfg.R2SecretKey, cfg.R2Bucket, cfg.R2Endpoint, cfg.R2PublicURL); err != nil {
+		log.Printf("WARNING: file storage is unavailable: %v", err)
+	} else {
+		r2 = r2Client
+	}
+
+	// Register handlers
+	companyHandler := handlers.NewCompanyHandler(bot, supabase, fsmManager, r2)
+	promoterHandler := handlers.NewPromoterHandler(bot, supabase, fsmManager, httpsms, cfg.PromoterAllowlist(), *cfg, telegramSender, r2)
+
+	companyHandler.RegisterRoutes()
+	promoterHandler.RegisterRoutes()
+
+	// Single owner for free text, dispatched on the active FSM state so both
+	// company and promoter flows receive it.
+	// Owner self-registration: /register creates a pending org bound to the owner.
+	registrationHandler := handlers.NewRegistrationHandler(bot, supabase, fsmManager)
+	registrationHandler.RegisterRoutes()
+
+	textRouter := handlers.NewTextRouter(bot, companyHandler, promoterHandler, registrationHandler, fsmManager)
+	textRouter.Register()
+
+	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender)
+	adminHandler.RegisterRoutes()
+	// Bulk catalogue and contact uploads are staged and previewed rather than
+	// applied straight through.
+	companyHandler.WithImportHandler(adminHandler)
+
+	// The admin handler is constructed before the callback handler because
+	// telebot keeps exactly one handler per event: tb.OnCallback is owned here,
+	// and the organisation views' inline buttons are dispatched through it.
+	callbackHandler := handlers.NewCallbackHandler(bot, supabase, fsmManager, adminHandler)
+	callbackHandler.RegisterRoutes()
+
+	// Owner-facing product catalogue and submission to the promotional org.
+	productHandler := handlers.NewProductHandler(bot, supabase, companyHandler)
+	productHandler.RegisterRoutes()
+
+	// Document uploads are registered by CompanyHandler.RegisterRoutes, which
+	// already binds tb.OnDocument to its HandleDocument. Registering it here
+	// as well did nothing useful: telebot stores handlers in a map keyed by
+	// event name (bot.go Handle -> b.handlers[end] = ...), so a second
+	// registration silently replaces the first rather than chaining to it.
+	// That is a trap for the media router, where the ordering would decide
+	// whether an uploaded licence or product photo is ever looked at.
+
+	log.Printf("Bot started, webhook %s -> %s", webhookURL, listenAddr)
+
+	// Graceful shutdown
+	go func() {
+		bot.Start()
+	}()
+
+	// The background dispatcher. Without it a campaign only advances when a
+	// human types a command, so a process that restarts mid-run leaves the
+	// campaign paused with queued recipients that nothing will ever pick up.
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	defer cancelWorker()
+
+	dispatcher := services.NewDispatcher(supabase, services.NewDispatcherConfig(),
+		func(ctx context.Context, campaign *services.DispatchCampaign, bodyFor func(services.CampaignMessage) string) (*services.SendOutcome, error) {
+			sender := services.NewCampaignSender(supabase, httpsms, services.SenderConfig{
+				PerSecond:  cfg.QueuePerSecond,
+				PauseEvery: cfg.QueuePauseEvery,
+				PauseFor:   time.Duration(cfg.QueuePauseSecs) * time.Second,
+				DailyMax:   cfg.DailyMax,
+				MaxRetries: 3,
+			}).WithTelegram(telegramSender, r2)
+			workerID := ShortWorkerID()
+			if err := supabase.HeartbeatCampaign(ctx, campaign.ID, workerID); err != nil {
+				log.Printf("could not record a campaign heartbeat: %v", err)
+			}
+			return sender.SendCampaign(ctx, campaign.ID, bodyFor)
+		})
+	go dispatcher.Start(workerCtx)
+
+	// The inbound webhook listener. Replies had nowhere to arrive before, so a
+	// contact answering "what is the price?" produced no record and a contact
+	// wanting to stop produced none either.
+	notifyOwner := adminHandler.InboundNotifier()
+	inbound := services.NewInboundServer(supabase, cfg.InboundSigningKey, nil, notifyOwner)
+	if cfg.InboundSigningKey == "" {
+		log.Println("WARNING: INBOUND_SIGNING_KEY is not set; inbound replies will be refused")
+	}
+	if err := inbound.Start(); err != nil {
+		log.Printf("inbound webhook could not start: %v", err)
+	}
+
+	// Telegram update claims are pruned rather than kept forever: update ids
+	// increase monotonically, so anything older than the retention window can
+	// no longer arrive and the table would otherwise grow without bound.
+	go func() {
+		ticker := time.NewTicker(6 * time.Hour)
+		defer ticker.Stop()
+		for range ticker.C {
+			pruneCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			if n, err := supabase.PruneTelegramUpdates(pruneCtx, 0); err != nil {
+				log.Printf("could not prune telegram update claims: %v", err)
+			} else if n > 0 {
+				log.Printf("pruned %d stale telegram update claim(s)", n)
+			}
+			cancel()
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	log.Println("Shutting down...")
+	bot.Stop()
+	dispatcher.Stop()
+	cancelWorker()
+
+	// Drain the inbound listener rather than dropping replies mid-flight.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelShutdown()
+	if err := inbound.Shutdown(shutdownCtx); err != nil {
+		log.Printf("inbound webhook shutdown: %v", err)
+	}
+}
+
+// newFSMStore returns the best available conversation-state backend, preferring
+// Redis and degrading to in-process memory when Redis is unusable.
+func newFSMStore(redisURL string) (fsm.Store, func()) {
+	upstash, err := services.NewUpstashClient(redisURL)
+	if err != nil {
+		log.Printf("Redis unavailable (%v); falling back to in-memory state", err)
+		return fsm.NewMemoryStore(), func() {}
+	}
+	return upstash, func() { _ = upstash.Close() }
+}
+
+// validateWebhookURL rejects a webhook URL that would be registered with
+// Telegram but never resolve.
+//
+// A prefix check for "https://" was not enough: the value shipped in
+// deploy/.env was "https://httpsms-bot.trycloudflare.com/...", which carries the
+// scheme twice. It passed the prefix test, so the bot registered it, and
+// Telegram received a host nested inside a path it could not route. The bot
+// would then receive nothing, with no error to explain why.
+func validateWebhookURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%q is not a valid URL: %w", raw, err)
+	}
+	if parsed.Scheme != "https" {
+		return fmt.Errorf("scheme is %q, want https", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("no host; check for a duplicated scheme such as %q", "https://https://host")
+	}
+	// netloc does not catch the failure above on its own, so check explicitly.
+	if strings.Contains(parsed.Host, "://") {
+		return fmt.Errorf("host %q contains a scheme; the value looks doubled", parsed.Host)
+	}
+	return nil
+}
+
+// ShortWorkerID names this process for campaign heartbeats, so an operator can
+// tell which instance is driving a run.
+func ShortWorkerID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "worker"
+	}
+	if len(host) > 40 {
+		host = host[:40]
+	}
+	return host
+}

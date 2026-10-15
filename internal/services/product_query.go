@@ -1,0 +1,204 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ProductQuery describes a page of the catalogue.
+//
+// CompanyID empty means every organisation, which is what "which supplier
+// stocks Paracetamol 500mg?" needs. The remaining fields are the catalogue
+// filter chips.
+type ProductQuery struct {
+	Search      string
+	CompanyID   string
+	Category    string
+	DosageForm  string
+	InStockOnly bool
+	// ExpiringBefore selects stock expiring on or before this date, which is
+	// how the expiry-clearance campaign finds what needs moving.
+	ExpiringBefore *time.Time
+	// MissingImageOnly is the bulk-attach worklist: at tens of thousands of
+	// products it is not practical to add photos by hand, so the operator needs
+	// to be handed exactly the rows that still lack one.
+	MissingImageOnly bool
+	ReviewStatus     string
+	Offset           int
+	Limit            int
+}
+
+// FindProducts returns one page of the catalogue matching the query, with the
+// company name resolved in the same query.
+//
+// This replaces ListMedicines for browsing. That function had no LIMIT at all
+// and ordered by name, so a single organisation with a few hundred products
+// produced a message that exceeded Telegram's limit and failed to send.
+func (c *SupabaseClient) FindProducts(ctx context.Context, q ProductQuery) (Page[MedicineListItem], error) {
+	offset, limit := NormalizePage(q.Offset, q.Limit)
+
+	where := []string{"1 = 1"}
+	args := []any{}
+
+	if id := strings.TrimSpace(q.CompanyID); id != "" {
+		args = append(args, id)
+		where = append(where, fmt.Sprintf("m.company_id = $%d", len(args)))
+	}
+	if v := strings.TrimSpace(q.Category); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("m.category = $%d", len(args)))
+	}
+	if v := strings.TrimSpace(q.DosageForm); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("m.dosage_form = $%d", len(args)))
+	}
+	if v := strings.TrimSpace(q.ReviewStatus); v != "" {
+		args = append(args, v)
+		where = append(where, fmt.Sprintf("m.promotion_status = $%d", len(args)))
+	}
+	if q.InStockOnly {
+		where = append(where, "m.stock_qty > 0")
+	}
+	if q.MissingImageOnly {
+		where = append(where, "m.image_media_id IS NULL")
+	}
+	if q.ExpiringBefore != nil {
+		args = append(args, q.ExpiringBefore.Format("2006-01-02"))
+		where = append(where, fmt.Sprintf("m.expiry_date IS NOT NULL AND m.expiry_date <= $%d", len(args)))
+	}
+
+	// One trigram-indexed predicate across all four name columns, so an
+	// operator can search by whatever they remember: the brand on the box, the
+	// molecule, the manufacturer, or the catalogue entry.
+	if search := strings.TrimSpace(q.Search); search != "" {
+		args = append(args, "%"+escapeLike(search)+"%")
+		p := len(args)
+		where = append(where, fmt.Sprintf(
+			"(m.name ILIKE $%d ESCAPE '\\' OR m.brand ILIKE $%d ESCAPE '\\'"+
+				" OR m.generic_name ILIKE $%d ESCAPE '\\' OR m.manufacturer ILIKE $%d ESCAPE '\\')",
+			p, p, p, p))
+	}
+
+	clause := strings.Join(where, " AND ")
+
+	var total int
+	if err := c.pool.QueryRow(ctx,
+		`SELECT count(*) FROM medicines m WHERE `+clause, args...,
+	).Scan(&total); err != nil {
+		return Page[MedicineListItem]{}, err
+	}
+	if total == 0 {
+		return NewPage([]MedicineListItem{}, 0, offset, limit), nil
+	}
+
+	args = append(args, limit, offset)
+	query := `
+		SELECT` + medicineColumns + `
+		  FROM medicines m
+		  JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
+		 WHERE ` + clause + `
+		 ORDER BY co.name, m.name
+		 LIMIT $` + fmt.Sprint(len(args)-1) + ` OFFSET $` + fmt.Sprint(len(args))
+
+	rows, err := c.pool.Query(ctx, query, args...)
+	if err != nil {
+		return Page[MedicineListItem]{}, err
+	}
+	defer rows.Close()
+
+	out := []MedicineListItem{}
+	for rows.Next() {
+		m, err := scanMedicine(rows)
+		if err != nil {
+			return Page[MedicineListItem]{}, err
+		}
+		out = append(out, *m)
+	}
+	if err := rows.Err(); err != nil {
+		return Page[MedicineListItem]{}, err
+	}
+	return NewPage(out, total, offset, limit), nil
+}
+
+// ProductByShortID resolves a product from the short id used in callback_data.
+func (c *SupabaseClient) ProductByShortID(ctx context.Context, shortID string) (*MedicineListItem, error) {
+	normalized := NormalizeShortID(shortID)
+	if err := ValidateShortID(normalized); err != nil {
+		return nil, err
+	}
+
+	return scanMedicine(c.pool.QueryRow(ctx, `
+		SELECT`+medicineColumns+`
+		  FROM medicines m
+		  JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
+		 WHERE m.short_id = $1
+	`, normalized))
+}
+
+// RecentCampaign is a campaign joined to the organisation it was sent for.
+type RecentCampaign struct {
+	ID             string
+	CompanyID      string
+	CompanyName    string
+	RecipientCount int
+	Status         string
+	SentAt         *time.Time
+	CreatedAt      time.Time
+	Delivered      int
+	Failed         int
+	Pending        int
+}
+
+// ListRecentCampaigns returns the most recent campaigns across the given
+// organisations in a single query.
+//
+// It replaces a loop that called ListCampaigns once per organisation. With
+// hundreds of organisations that is hundreds of sequential round trips inside
+// one Telegram handler, which is where the handler would start timing out. The
+// delivery counts come from one grouped subquery rather than a second query per
+// campaign.
+func (c *SupabaseClient) ListRecentCampaigns(ctx context.Context, companyIDs []string, limit int) ([]RecentCampaign, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+
+	query := `
+		SELECT c.id, c.company_id, co.name, c.recipient_count, c.status, c.sent_at, c.created_at,
+		       COALESCE(d.delivered, 0), COALESCE(d.failed, 0), COALESCE(d.pending, 0)
+		  FROM campaigns c
+		  JOIN companies co ON co.id = c.company_id
+		  LEFT JOIN LATERAL (
+		       SELECT count(*) FILTER (WHERE status = 'delivered') AS delivered,
+		              count(*) FILTER (WHERE status = 'failed')    AS failed,
+		              count(*) FILTER (WHERE status = 'queued')    AS pending
+		         FROM campaign_messages cm WHERE cm.campaign_id = c.id
+		  ) d ON true
+		 WHERE 1 = 1`
+	args := []any{}
+
+	if len(companyIDs) > 0 {
+		args = append(args, companyIDs)
+		query += ` AND c.company_id = ANY($1)`
+	}
+	query += fmt.Sprintf(` ORDER BY c.created_at DESC LIMIT $%d`, len(args)+1)
+	args = append(args, limit)
+
+	rows, err := c.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []RecentCampaign{}
+	for rows.Next() {
+		var r RecentCampaign
+		if err := rows.Scan(&r.ID, &r.CompanyID, &r.CompanyName, &r.RecipientCount,
+			&r.Status, &r.SentAt, &r.CreatedAt, &r.Delivered, &r.Failed, &r.Pending); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

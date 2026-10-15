@@ -1,0 +1,20 @@
+# The bot runs two listeners but the platform exposes one public port, so this
+# fronts both. Order matters: /health and /inbound are matched before the
+# catch-all, otherwise they fall through to telebot's mux and 404, which would
+# make the platform's health check fail and restart a healthy container.
+#
+# The explicit http:// scheme is load-bearing. A bare {$PORT} is read as a
+# hostname, which sends Caddy off to Let's Encrypt looking for a certificate for
+# a domain literally named after the port number. TLS is terminated by the
+# platform, so plain HTTP here is correct.
+http://:{$PORT} {
+	handle /health {
+		reverse_proxy 127.0.0.1:8081
+	}
+	handle /inbound/* {
+		reverse_proxy 127.0.0.1:8081
+	}
+	handle {
+		reverse_proxy 127.0.0.1:{$PORT_BOT}
+	}
+}

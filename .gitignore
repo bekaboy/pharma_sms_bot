@@ -1,0 +1,22 @@
+# Secrets. This repository is public, so a stray .env would publish the
+# Telegram bot token, the Supabase password, the R2 keys and the inbound signing
+# key. .env.example is committed instead as the template.
+.env
+.env.*
+!.env.example
+*.pem
+*_rsa*
+*.key
+*.crt
+
+# Build output and local scratch.
+/bot
+/bin
+/tmp
+*.log
+*.out
+
+# Editor and OS noise.
+.DS_Store
+.idea/
+.vscode/

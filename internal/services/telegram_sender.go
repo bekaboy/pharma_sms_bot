@@ -1,0 +1,337 @@
+package services
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"time"
+
+	tb "gopkg.in/telebot.v4"
+)
+
+// Outbound Telegram direct messages.
+
+// TelegramMessage is one prepared direct message.
+type TelegramMessage struct {
+	ChatID int64
+	// PhotoURL is the product image. Telegram fetches it by URL, so it has to
+	// be publicly reachable; a licence's private presigned link is deliberately
+	// not usable here.
+	PhotoURL  string
+	Caption   string
+	Buttons   []TelegramAction
+	RequestID string
+}
+
+// TelegramAction is an inline button on a direct message.
+type TelegramAction struct {
+	// Data goes in callback_data, which Telegram caps at 64 bytes.
+	Data  string
+	Text  string
+	Style string
+}
+
+// The callback prefixes for direct-message buttons.
+const (
+	// CallbackLead prefixes a lead action. It carries the contact's phone and
+	// the action, e.g. "lead:+251911000001:quote". Exported because the single
+	// telebot callback handler has to route on it.
+	CallbackLead = "lead"
+)
+
+// BuildLeadCallback builds the callback data for a direct-message button.
+//
+// The phone is carried rather than a row id so a button works without a lookup,
+// and it is the smallest stable identifier available. The payload is well inside
+// Telegram's 64-byte budget, and a caller that made it longer would get a
+// silent failure: an over-long callback_data is dropped by the API and the
+// button arrives dead.
+func BuildLeadCallback(phone, action string) string {
+	return fmt.Sprintf("%s:%s:%s", CallbackLead, phone, action)
+}
+
+// ParseLeadCallback splits a lead callback back into its parts.
+func ParseLeadCallback(data string) (phone, action string, ok bool) {
+	parts := strings.Split(data, ":")
+	if len(parts) != 3 || parts[0] != CallbackLead {
+		return "", "", false
+	}
+	if strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
+		return "", "", false
+	}
+	return parts[1], parts[2], true
+}
+
+// Lead actions.
+const (
+	LeadQuote         = "quote"
+	LeadNotInterested = "no"
+	LeadCallbackReq   = "call"
+)
+
+// LeadAction describes a button and what it records.
+type LeadAction struct {
+	Code string
+	Text string
+	// EventType is what a tap writes to the contact's timeline.
+	EventType string
+	Label     string
+}
+
+// LeadActions are the buttons attached to a promotional direct message.
+//
+// Every one writes to the contact's timeline, so a tap is a signal rather than
+// a dead end: a pharmacy that taps "Request quote" becomes a lead the operator
+// can act on, which is the whole reason to send on Telegram rather than SMS.
+func LeadActions(phone string) []TelegramAction {
+	defs := []LeadAction{
+		{LeadQuote, "📋 Request quote", EventQuoteRequested, "requested a quote"},
+		{LeadNotInterested, "🚫 Not interested", EventConsentWithdrawn, "opted out"},
+		{LeadCallbackReq, "📞 Call me", EventCallbackRequested, "asked to be called"},
+	}
+	out := make([]TelegramAction, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, TelegramAction{Data: BuildLeadCallback(phone, d.Code), Text: d.Text})
+	}
+	return out
+}
+
+// LeadEventType maps a button code to the timeline event it records.
+//
+// "Not interested" records a consent withdrawal rather than a note: a contact
+// saying they are not interested is withdrawing consent, and treating it as
+// merely a note would leave them in the next broadcast.
+func LeadEventType(action string) (eventType, label string, ok bool) {
+	switch action {
+	case LeadQuote:
+		return EventQuoteRequested, "requested a quote", true
+	case LeadNotInterested:
+		return EventConsentWithdrawn, "opted out", true
+	case LeadCallbackReq:
+		return EventCallbackRequested, "asked to be called", true
+	default:
+		return "", "", false
+	}
+}
+
+// TelegramSender delivers direct messages.
+type TelegramSender struct {
+	bot   *tb.Bot
+	pacer *DMPacer
+	// dryRun stops the sender actually dispatching, so a campaign can be
+	// previewed through the same code path it will later run.
+	dryRun bool
+}
+
+// NewTelegramSender builds the sender.
+func NewTelegramSender(bot *tb.Bot, dailyCap int) *TelegramSender {
+	pacer := NewDMPacer(NewTelegramLimits())
+	pacer.SetDailyCap(dailyCap)
+	return &TelegramSender{bot: bot, pacer: pacer}
+}
+
+// Pacer exposes the pacer, for reporting and tests.
+func (s *TelegramSender) Pacer() *DMPacer { return s.pacer }
+
+// SetDryRun switches delivery between previewing and sending.
+func (s *TelegramSender) SetDryRun(on bool) { s.dryRun = on }
+
+// SendDM delivers one prepared message.
+//
+// The budget is reserved before the pacer waits, and refunded if the send turns
+// out to be impossible, so a slow rate limit does not consume the day's
+// allowance for messages that were never sent.
+func (s *TelegramSender) SendDM(ctx context.Context, msg TelegramMessage) error {
+	if msg.ChatID == 0 {
+		return fmt.Errorf("no telegram chat id")
+	}
+	if s.bot == nil {
+		return fmt.Errorf("telegram is not available")
+	}
+	if s.dryRun {
+		return nil
+	}
+
+	if !s.pacer.AllowBudget(time.Now()) {
+		return ErrDailyBudgetExhausted
+	}
+	if err := s.pacer.Wait(ctx, msg.ChatID); err != nil {
+		s.pacer.Refund()
+		return err
+	}
+
+	var (
+		payload any
+		markup  *tb.ReplyMarkup
+	)
+
+	if strings.TrimSpace(msg.PhotoURL) != "" {
+		photo := &tb.Photo{File: tb.FromURL(msg.PhotoURL), Caption: truncateCaption(msg.Caption)}
+		payload = photo
+	} else {
+		payload = truncateCaption(msg.Caption)
+	}
+
+	if len(msg.Buttons) > 0 {
+		markup = &tb.ReplyMarkup{}
+		var row []tb.Btn
+		for _, b := range msg.Buttons {
+			// A callback that exceeds Telegram's limit is dropped by the API
+			// and arrives as a dead button, so it is checked here where the
+			// problem can still be reported.
+			if len(b.Data) > telegramCallbackLimit {
+				return fmt.Errorf("button callback data is %d bytes, over Telegram's %d",
+					len(b.Data), telegramCallbackLimit)
+			}
+			row = append(row, tb.Btn{Text: b.Text, Data: b.Data})
+		}
+		markup.Inline(markup.Row(row...))
+	}
+
+	var err error
+	if markup != nil {
+		_, err = s.bot.Send(&tb.Chat{ID: msg.ChatID}, payload, markup)
+	} else {
+		_, err = s.bot.Send(&tb.Chat{ID: msg.ChatID}, payload)
+	}
+	if err != nil {
+		s.pacer.Refund()
+		return fmt.Errorf("send telegram dm to %d: %w", msg.ChatID, err)
+	}
+	return nil
+}
+
+// telegramCallbackLimit is the API's documented callback_data ceiling.
+const telegramCallbackLimit = 64
+
+// telegramCaptionLimit is the caption length ceiling for a photo.
+const telegramCaptionLimit = 1024
+
+func truncateCaption(caption string) string {
+	caption = strings.TrimSpace(caption)
+	if len(caption) <= telegramCaptionLimit {
+		return caption
+	}
+	// Cut on a rune boundary: a caption ending mid-character renders as a
+	// replacement glyph, which reads as a bug to the recipient.
+	runes := []rune(caption)
+	cut := runes[:telegramCaptionLimit]
+	for len(cut) > 0 && !isValidUTF8Prefix(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return strings.TrimSpace(string(cut)) + "…"
+}
+
+func isValidUTF8Prefix(runes []rune) bool {
+	s := string(runes)
+	return len(s) == len([]rune(s)) && !strings.ContainsRune(s, '�')
+}
+
+// TelegramContact is a recipient for a Telegram campaign.
+type TelegramContact struct {
+	ChatID    int64
+	Phone     string
+	Name      string
+	OptIn     bool
+	PhotoURL  string
+	Caption   string
+	RequestID string
+}
+
+// TelegramReachable reports whether a contact can be messaged.
+//
+// Three separate reasons, and they are reported apart because the remedies
+// differ: no chat id means the contact has not linked Telegram, consent is a
+// separate question from reachability, and a blocked bot cannot be fixed by the
+// operator trying harder.
+func TelegramReachable(c TelegramContact) (bool, string) {
+	if c.ChatID == 0 {
+		return false, "the contact has not linked Telegram"
+	}
+	if !c.OptIn {
+		return false, "the contact has not opted in to Telegram"
+	}
+	return true, ""
+}
+
+// SendableTelegramContacts filters a recipient list down to those that can
+// actually be messaged, reporting why each was dropped.
+//
+// A campaign that quietly skips half its recipients is indistinguishable from
+// one that reached them and got no response, so the suppression reasons are
+// counted rather than discarded.
+func SendableTelegramContacts(contacts []TelegramContact) (sendable []TelegramContact, suppressed map[string]int) {
+	suppressed = map[string]int{}
+	for _, c := range contacts {
+		if ok, reason := TelegramReachable(c); !ok {
+			suppressed[reason]++
+			continue
+		}
+		sendable = append(sendable, c)
+	}
+	return sendable, suppressed
+}
+
+// selfLinkPrefix marks a self-link payload.
+const selfLinkPrefix = "b_"
+
+// SelfLinkPayload is the deep-link parameter a contact uses to link their own
+// Telegram account to their record.
+//
+// The phone is base64url encoded rather than embedded literally. A "+" in a URL
+// query value decodes as a space, so a raw "+251911000001" arrives as
+// " 251911000001" and the lookup silently finds nothing. Base64url's alphabet
+// carries neither "+" nor "/", and its padding is stripped, so the value
+// survives a round trip through a link unchanged.
+//
+// A contact who messages the bot directly is far more willing to be messaged on
+// Telegram than one who has merely agreed to SMS, so the self-link is treated
+// as Telegram opt-in.
+func SelfLinkPayload(phone string) string {
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(phone))
+	return selfLinkPrefix + encoded
+}
+
+// ParseSelfLink extracts the phone from a /start payload.
+func ParseSelfLink(payload string) (phone string, ok bool) {
+	payload = strings.TrimSpace(payload)
+	if len(payload) <= len(selfLinkPrefix) ||
+		!strings.EqualFold(payload[:len(selfLinkPrefix)], selfLinkPrefix) {
+		return "", false
+	}
+
+	decoded, err := base64.RawURLEncoding.DecodeString(payload[len(selfLinkPrefix):])
+	if err != nil {
+		// A literal phone number is accepted for links that were already sent
+		// out before the encoding existed.
+		if looksLikePhone(payload[len(selfLinkPrefix):]) {
+			return payload[len(selfLinkPrefix):], true
+		}
+		return "", false
+	}
+
+	phone = strings.TrimSpace(string(decoded))
+	if phone == "" {
+		return "", false
+	}
+	return phone, true
+}
+
+// looksLikePhone is a permissive check for a bare number in a link payload.
+func looksLikePhone(s string) bool {
+	if len(s) < 5 {
+		return false
+	}
+	digits := 0
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digits++
+		case r == '+':
+		default:
+			return false
+		}
+	}
+	return digits >= 5
+}

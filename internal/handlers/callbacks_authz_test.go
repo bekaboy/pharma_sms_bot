@@ -1,0 +1,71 @@
+package handlers
+
+import (
+	"testing"
+
+	"github.com/httpsms/telegram-bot/internal/services"
+)
+
+// The admin commands all sit behind GuardAdmin, but telebot keys handlers by
+// event name, so every inline button lands on one tb.OnCallback handler. These
+// tests pin the authorization matrix for that handler: a regression here means
+// any Telegram user who can see or guess a payload can browse the operator's
+// organisations, products and staged imports.
+func TestAdminCallbacksRequireAdmin(t *testing.T) {
+	h := &CallbackHandler{admin: &AdminHandler{}}
+
+	adminOnly := []string{
+		"orgs:2",
+		"org:abc123",
+		"imp:12",
+		cbProductList + ":0",
+		cbProductItem + ":p1",
+		"proddup:7",
+	}
+	for _, data := range adminOnly {
+		route, ok := h.routeFor(data)
+		if !ok {
+			t.Errorf("%q: expected a route", data)
+			continue
+		}
+		if !route.admin {
+			t.Errorf("%q: operator payload must be admin-gated", data)
+		}
+	}
+}
+
+// The recipient's own lead button must stay reachable: they are the one user
+// who is definitionally not an operator. Gating it would make campaigns dead on
+// arrival, which is worse than the risk it appears to close.
+func TestRecipientCallbacksStayOpen(t *testing.T) {
+	h := &CallbackHandler{admin: &AdminHandler{}}
+
+	for _, data := range []string{
+		services.CallbackLead + ":p1",
+		"company:c1",
+		"med:m1",
+		"tmpl:t1",
+		"confirm:compose:yes",
+		"med_done",
+		"cancel",
+	} {
+		route, ok := h.routeFor(data)
+		if !ok {
+			t.Errorf("%q: expected a route", data)
+			continue
+		}
+		if route.admin {
+			t.Errorf("%q: recipient-facing payload must not be admin-gated", data)
+		}
+	}
+}
+
+func TestUnknownCallbackHasNoRoute(t *testing.T) {
+	h := &CallbackHandler{admin: &AdminHandler{}}
+
+	for _, data := range []string{"", "nonsense", "orgs", "med_done_extra"} {
+		if _, ok := h.routeFor(data); ok {
+			t.Errorf("%q: expected no route", data)
+		}
+	}
+}

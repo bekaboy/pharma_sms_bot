@@ -1,0 +1,211 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/viper"
+)
+
+type Config struct {
+	DatabaseURL     string `mapstructure:"DATABASE_URL"`
+	RedisURL        string `mapstructure:"REDIS_URL"`
+	TelegramToken   string `mapstructure:"TELEGRAM_BOT_TOKEN"`
+	TelegramWebhook string `mapstructure:"TELEGRAM_WEBHOOK_URL"`
+	HTTPSMSAPIKey   string `mapstructure:"HTTPSMS_API_KEY"`
+	HTTPSMSAPIURL   string `mapstructure:"HTTPSMS_API_URL"`
+	HTTPSMSFrom     string `mapstructure:"HTTPSMS_FROM"`
+	PromoterIDs     string `mapstructure:"PROMOTER_TELEGRAM_IDS"`
+	// Outbound SMS pacing. Defaults are applied when unset.
+	QueuePerSecond  int `mapstructure:"SMS_QUEUE_PER_SECOND"`
+	QueuePauseEvery int `mapstructure:"SMS_QUEUE_PAUSE_EVERY"`
+	QueuePauseSecs  int `mapstructure:"SMS_QUEUE_PAUSE_SECONDS"`
+	DailyMax        int `mapstructure:"SMS_DAILY_MAX"`
+	QueueWorkers    int `mapstructure:"SMS_QUEUE_WORKERS"`
+	// TelegramDailyMax caps outbound direct messages per UTC day. The pacer
+	// stops a burst; this stops a run. A default is set because zero means
+	// unlimited, and an accidental zero would put the account at risk.
+	TelegramDailyMax int    `mapstructure:"TELEGRAM_DAILY_MAX"`
+	AdminIDs         string `mapstructure:"ADMIN_TELEGRAM_IDS"`
+	// EventsQueueUserID is the httpSMS api user the bot authenticates as.
+	EventsQueueUserID string `mapstructure:"EVENTS_QUEUE_USER_ID"`
+	R2AccountID       string `mapstructure:"R2_ACCOUNT_ID"`
+	R2AccessKey       string `mapstructure:"R2_ACCESS_KEY_ID"`
+	R2SecretKey       string `mapstructure:"R2_SECRET_ACCESS_KEY"`
+	R2Bucket          string `mapstructure:"R2_BUCKET"`
+	R2Endpoint        string `mapstructure:"R2_ENDPOINT"`
+	R2PublicURL       string `mapstructure:"R2_PUBLIC_URL"`
+	TunnelToken       string `mapstructure:"TUNNEL_TOKEN"`
+	AppEnv            string `mapstructure:"APP_ENV"`
+	LogLevel          string `mapstructure:"LOG_LEVEL"`
+	PortAPI           int    `mapstructure:"PORT_API"`
+	// InboundSigningKey is the httpSMS webhook SigningKey. Inbound replies are
+	// refused without it: the endpoint can change a contact's consent, so an
+	// unauthenticated one is an open unsubscribe button.
+	InboundSigningKey string `mapstructure:"INBOUND_SIGNING_KEY"`
+	PortBot           int    `mapstructure:"PORT_BOT"`
+	PortWeb           int    `mapstructure:"PORT_WEB"`
+	HostBot           string `mapstructure:"HOST_BOT"`
+}
+
+func Load() (*Config, error) {
+	v := viper.New()
+	if path := resolveEnvFile(); path != "" {
+		v.SetConfigFile(path)
+	}
+	v.SetConfigType("env")
+	v.AutomaticEnv()
+
+	// AutomaticEnv alone is not enough: viper only resolves environment
+	// variables for keys it knows about. Unmarshal() iterates known keys, so
+	// every field must be registered explicitly or it silently stays empty.
+	for _, key := range []string{
+		"DATABASE_URL",
+		"REDIS_URL",
+		"TELEGRAM_BOT_TOKEN",
+		"TELEGRAM_WEBHOOK_URL",
+		"HTTPSMS_API_KEY",
+		"HTTPSMS_API_URL",
+		"HTTPSMS_FROM",
+		"PROMOTER_TELEGRAM_IDS",
+		"ADMIN_TELEGRAM_IDS",
+		"R2_ACCOUNT_ID",
+		"R2_ACCESS_KEY_ID",
+		"R2_SECRET_ACCESS_KEY",
+		"R2_BUCKET",
+		"R2_ENDPOINT",
+		"R2_PUBLIC_URL",
+		"TUNNEL_TOKEN",
+		"APP_ENV",
+		"LOG_LEVEL",
+		"PORT_API",
+		"INBOUND_SIGNING_KEY",
+		"TELEGRAM_DAILY_MAX",
+		"PORT_BOT",
+		"PORT_WEB",
+		"HOST_BOT",
+	} {
+		if err := v.BindEnv(key); err != nil {
+			return nil, err
+		}
+	}
+
+	v.SetDefault("APP_ENV", "production")
+	v.SetDefault("LOG_LEVEL", "info")
+	v.SetDefault("PORT_API", 8000)
+	v.SetDefault("PORT_BOT", 18080)
+	v.SetDefault("PORT_WEB", 9060)
+	v.SetDefault("HOST_BOT", "127.0.0.1")
+	v.SetDefault("HTTPSMS_FROM", "")
+	v.SetDefault("PROMOTER_TELEGRAM_IDS", "")
+	v.SetDefault("ADMIN_TELEGRAM_IDS", "")
+	v.SetDefault("EVENTS_QUEUE_USER_ID", "system-user-id")
+
+	// Outbound SMS pacing. These must have real defaults: with empty values the
+	// sender fell back internally to 2/sec but SMS_DAILY_MAX defaulted to 0,
+	// which means *unlimited* -- a runaway retry could burn a month's allowance
+	// in one run.
+	v.SetDefault("SMS_QUEUE_PER_SECOND", 2)
+	v.SetDefault("SMS_QUEUE_PAUSE_EVERY", 50)
+	v.SetDefault("SMS_QUEUE_PAUSE_SECONDS", 5)
+	v.SetDefault("SMS_DAILY_MAX", 5000)
+	v.SetDefault("SMS_QUEUE_WORKERS", 1)
+	v.SetDefault("TELEGRAM_DAILY_MAX", 3000)
+
+	if err := v.ReadInConfig(); err != nil {
+		// A missing or unreadable .env is not fatal on its own: AutomaticEnv
+		// still resolves everything the platform injects. Only a genuinely
+		// absent value is an error, and that is reported below by the required
+		// -key check, which produces a better message than a Viper parse error.
+		v.SetConfigFile("")
+	}
+
+	var cfg Config
+	if err := v.Unmarshal(&cfg); err != nil {
+		return nil, err
+	}
+
+	// TELEGRAM_WEBHOOK_URL is optional: on Render the public hostname is not
+	// known until a service exists, so main derives it from RENDER_EXTERNAL_URL.
+	required := map[string]string{
+		"DATABASE_URL":       cfg.DatabaseURL,
+		"REDIS_URL":          cfg.RedisURL,
+		"TELEGRAM_BOT_TOKEN": cfg.TelegramToken,
+	}
+
+	for key, val := range required {
+		if val == "" || val == "YOUR_BOT_TOKEN_HERE" || val == "YOUR_SUPABASE_DB_PASSWORD" {
+			return nil, ErrMissingConfig{Key: key}
+		}
+	}
+
+	return &cfg, nil
+}
+
+// PromoterAllowlist returns the Telegram user IDs permitted to run promoter
+// commands. An empty result means nobody is allowed: promoter commands can send
+// SMS to every customer, so access must be granted explicitly.
+func (c *Config) PromoterAllowlist() map[int64]bool {
+	allowed := make(map[int64]bool)
+	for _, part := range strings.Split(c.PromoterIDs, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
+			allowed[id] = true
+		}
+	}
+	return allowed
+}
+
+// resolveEnvFile picks the .env to read. The previous version hardcoded
+// "/home/httpsms/.env", so running the binary from anywhere else -- a repo
+// checkout, a container with a different layout, a systemd unit without that
+// path -- silently loaded nothing and then failed with a confusing
+// "missing required config" error instead of saying the file was not found.
+//
+// Candidates are tried in order and the first regular file wins. Returning ""
+// when there is none is deliberate: Load skips SetConfigFile entirely and the
+// required-key check then reports "missing required config: DATABASE_URL",
+// which names the actual problem. Handing Viper a path that is a directory, or
+// a path that does not exist, produces a parse/fs error instead and hides the
+// real cause behind a confusing message.
+func resolveEnvFile() string {
+	candidates := []string{
+		os.Getenv("ENV_FILE"), // explicit override
+		"/home/httpsms/.env",  // production layout
+		".env",                // repo checkout / container workdir
+	}
+
+	// Next to the binary, which is where a systemd unit or a packaged release
+	// is most likely to keep its configuration.
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), ".env"))
+	}
+
+	for _, path := range candidates {
+		if path == "" {
+			continue
+		}
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path
+		}
+	}
+	return ""
+}
+
+type ErrMissingConfig struct {
+	Key string
+}
+
+func (e ErrMissingConfig) Error() string {
+	return "missing required config: " + e.Key
+}
+
+// GetEnvPath returns the .env that Load actually used, for diagnostics.
+func GetEnvPath() string {
+	return resolveEnvFile()
+}
