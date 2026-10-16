@@ -262,7 +262,7 @@ func (h *AdminHandler) finishCompanySetup(c tb.Context, ctx context.Context, use
 
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
-		tb.Btn{Text: "📦 Add products", Data: "choice:tpl:products"},
+		tb.Btn{Text: "📦 Add products", Data: "choice:products:" + orgShort},
 		tb.Btn{Text: "📄 Upload licence", Data: "org:" + orgShort + ":lic"},
 	)
 	inlineRow(markup,

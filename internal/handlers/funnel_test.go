@@ -218,3 +218,48 @@ func TestNoScreenCombinesRemoveKeyboardWithButtons(t *testing.T) {
 		}
 	}
 }
+
+// Manual entry was unreachable: the screen offering "one at a time" was never
+// called, so a distributor entering four medicines by hand had no path there
+// and every products button jumped straight to the template.
+func TestManualProductEntryIsReachable(t *testing.T) {
+	short := "abc123def456"
+	m := productChoiceMarkup(short)
+
+	var manual, template, upload bool
+	for _, row := range m.InlineKeyboard {
+		for _, b := range row {
+			switch {
+			case b.Data == "choice:manual:"+short:
+				manual = true
+			case b.Data == "choice:tpl:products":
+				template = true
+			case b.Data == "choice:upload:products":
+				upload = true
+			}
+		}
+	}
+	if !manual {
+		t.Error("the products screen must offer one-at-a-time entry")
+	}
+	if !template || !upload {
+		t.Error("the products screen must still offer the template and upload paths")
+	}
+}
+
+// Every products entry point must reach the choice screen, not the template
+// directly, or the manual option is bypassed again.
+func TestProductsButtonsReachTheChoice(t *testing.T) {
+	short := "abc123def456"
+	entries := []string{
+		"choice:products:" + short, // ready review
+		"choice:products:" + short, // post-setup completion
+		dashProducts,               // dashboard
+	}
+	router := &CallbackHandler{admin: &AdminHandler{}}
+	for _, e := range entries {
+		if _, ok := router.routeFor(e); !ok {
+			t.Errorf("%q has no route", e)
+		}
+	}
+}

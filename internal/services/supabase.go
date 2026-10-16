@@ -210,6 +210,37 @@ type Medicine struct {
 	RxRequired   bool   `json:"rx_required"`
 }
 
+// adminMedicineColumns and scanMedicine keep the catalogue list and the
+// single-product read
+// reading the same fields.
+//
+// Both previously stopped at notes, so brand, generic name, strength, dosage
+// form, manufacturer, pack size and rx_required were never read by any query in
+// the codebase. They were written on create and on import, and then silently
+// dropped on the way out: a catalogue could hold a product and no screen, the
+// campaign composer or the review summary could show that the pharmaceutical
+// detail was blank.
+const adminMedicineColumns = `id, company_id, name, category, unit, price, stock_qty,
+	expiry_date, notes, updated_at, brand, generic_name, strength, dosage_form,
+	manufacturer, pack_size, rx_required`
+
+// rowScanner is satisfied by both pgx.Rows and pgx.Row.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func medicineScanDest(m *Medicine) []any {
+	return []any{
+		&m.ID, &m.CompanyID, &m.Name, &m.Category, &m.Unit, &m.Price, &m.StockQty,
+		&m.ExpiryDate, &m.Notes, &m.UpdatedAt, &m.Brand, &m.GenericName, &m.Strength,
+		&m.DosageForm, &m.Manufacturer, &m.PackSize, &m.RxRequired,
+	}
+}
+
+func scanAdminMedicine(rows rowScanner, m *Medicine) error {
+	return rows.Scan(medicineScanDest(m)...)
+}
+
 // ListMedicines returns one company's products, newest ordering by name.
 //
 // Bounded by max because the unbounded version had no LIMIT at all: an
@@ -227,7 +258,7 @@ func (c *SupabaseClient) ListMedicines(ctx context.Context, companyID string, ma
 	// pooled connection runs as a role that bypasses RLS, so relying on the
 	// policy would return every company's medicines.
 	rows, err := c.pool.Query(ctx, `
-		SELECT id, company_id, name, category, unit, price, stock_qty, expiry_date, notes, updated_at
+		SELECT `+adminMedicineColumns+`
 		FROM medicines WHERE company_id = $1 ORDER BY category, name LIMIT $2
 	`, companyID, max)
 	if err != nil {
@@ -238,7 +269,7 @@ func (c *SupabaseClient) ListMedicines(ctx context.Context, companyID string, ma
 	var meds []Medicine
 	for rows.Next() {
 		var m Medicine
-		if err := rows.Scan(&m.ID, &m.CompanyID, &m.Name, &m.Category, &m.Unit, &m.Price, &m.StockQty, &m.ExpiryDate, &m.Notes, &m.UpdatedAt); err != nil {
+		if err := scanAdminMedicine(rows, &m); err != nil {
 			return nil, err
 		}
 		meds = append(meds, m)
@@ -250,9 +281,9 @@ func (c *SupabaseClient) GetMedicine(ctx context.Context, companyID, medicineID 
 	ctx = c.WithCompany(ctx, companyID)
 	var m Medicine
 	err := c.pool.QueryRow(ctx, `
-		SELECT id, company_id, name, category, unit, price, stock_qty, expiry_date, notes, updated_at
+		SELECT `+adminMedicineColumns+`
 		FROM medicines WHERE id = $1
-	`, medicineID).Scan(&m.ID, &m.CompanyID, &m.Name, &m.Category, &m.Unit, &m.Price, &m.StockQty, &m.ExpiryDate, &m.Notes, &m.UpdatedAt)
+	`, medicineID).Scan(medicineScanDest(&m)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

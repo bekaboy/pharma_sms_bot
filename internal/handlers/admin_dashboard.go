@@ -26,6 +26,7 @@ const (
 	dashResume   = "dash:resume"
 	dashHome     = "dash:home"
 	dashPending  = "dash:pending"
+	dashProducts = "dash:products"
 )
 
 func (h *AdminHandler) renderDashboard(c tb.Context) error {
@@ -129,6 +130,12 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderTemplateChooser(c)
+	case dashProducts:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderProductsEntry(c, ctx)
+
 	case dashPending:
 		if err := respond(); err != nil {
 			return err
@@ -292,4 +299,17 @@ func (h *AdminHandler) renderCampaignPicker(c tb.Context, ctx context.Context) e
 	inlineRow(markup, backRow()...)
 
 	return c.Send(body+"Press an organisation to start a campaign with it.", markup, tb.ModeMarkdown)
+}
+
+// renderProductsEntry is the dashboard's Products button.
+//
+// The organisation is resolved from whatever the operator last opened, so the
+// common case is a single tap. With nothing active it offers a picker rather
+// than silently choosing one, because products landing in the wrong catalogue
+// are worse than an extra tap.
+func (h *AdminHandler) renderProductsEntry(c tb.Context, ctx context.Context) error {
+	if org, ok := h.orgFor(ctx, c); ok {
+		return h.renderProductChoice(c, org)
+	}
+	return h.renderProductOrgPicker(c, ctx)
 }

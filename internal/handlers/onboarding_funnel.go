@@ -87,16 +87,23 @@ func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
 		return h.renderReadyReview(c, ctx)
 
 	case "products":
+		// A specific organisation was carried in the payload.
 		if err := respond(); err != nil {
 			return err
 		}
-		org, ok := h.orgFor(ctx, c)
-		if !ok {
-			return h.noOrgMessage(c)
+		comp, err := h.supabase.ResolveCompany(ctx, arg)
+		if err != nil {
+			return c.Send("That organisation is no longer available. Press the button again.",
+				errorButtons(dashHome), tb.ModeMarkdown)
 		}
-		return c.Send(fmt.Sprintf("📋 *Products — %s*\n\n[%d] in the catalogue.\n\n"+
-			"[Get a template](%s)  ·  Upload a file  ·  Add one at a time",
-			escapeMD(org.Name), 0, ""), tb.ModeMarkdown)
+		return h.renderProductChoice(c, comp)
+
+	case "productsAny":
+		// No organisation carried, so offer a picker rather than guessing.
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderProductOrgPicker(c, ctx)
 
 	case "contacts":
 		if err := respond(); err != nil {
@@ -161,25 +168,64 @@ func formatChooserMarkup(kind templateKind) *tb.ReplyMarkup {
 	return m
 }
 
-// renderProductChoice is shown the moment an organisation is finished.
+// renderProductChoice asks how the operator wants to add products, and is the
+// single destination for every "Products" button.
+//
+// It existed but nothing called it, so the "one at a time" option lived in dead
+// code: manual entry was reachable only by typing "/product new <org>". Every
+// products button used to jump straight to the template instead, so a
+// distributor entering four medicines by hand had no path there at all.
+//
+// The organisation is made active on the way in, so the builder, the upload
+// path and the product list all know which catalogue is meant without the
+// operator repeating it.
 func (h *AdminHandler) renderProductChoice(c tb.Context, org *services.Company) error {
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
-		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:products"},
-		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:products"},
-	)
-	inlineRow(markup,
-		tb.Btn{Text: "✍️ One at a time", Data: "choice:manual:" + services.ShortID(org.ID)},
-	)
-	inlineRow(markup,
-		tb.Btn{Text: "⏭️ Later", Data: "choice:contacts:"},
-	)
+	ctx := context.Background()
+	if org == nil {
+		return h.renderProductOrgPicker(c, ctx)
+	}
+	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(org.ID))
 
-	return c.Send(fmt.Sprintf(
-		"📦 *How would you like to add products for %s?*\n\n"+
-			"A template is quickest for a catalogue you already have in a spreadsheet.\n"+
-			"One at a time is quicker for two or three products.",
-		escapeMD(org.Name)), markup, tb.ModeMarkdown)
+	markup := productChoiceMarkup(services.ShortID(org.ID))
+
+	return Screen{
+		Text: fmt.Sprintf(
+			"📦 *Products for %s*\n\n"+
+				"*One at a time* is quickest for a handful of medicines.\n"+
+				"*A template* is quickest for a catalogue you already have in a spreadsheet.\n"+
+				"Either way, everything is shown to you before it is written.",
+			escapeMD(org.Name)),
+		Markup: markup,
+	}.Send(c)
+}
+
+// renderProductOrgPicker is the Products screen when no organisation has been
+// chosen yet, so the entry point is reachable from the dashboard too.
+func (h *AdminHandler) renderProductOrgPicker(c tb.Context, ctx context.Context) error {
+	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{Limit: 50})
+	if err != nil {
+		return Screen{Text: "❌ Could not load organisations.", Markup: errorButtons(dashHome)}.Send(c)
+	}
+	if page.Empty() {
+		return Screen{
+			Text:   "📦 *No organisations yet.*\n\nCreate one first, then add products to it.",
+			Markup: onboardingButtons(),
+		}.Send(c)
+	}
+
+	markup := &tb.ReplyMarkup{}
+	for _, o := range page.Items {
+		inlineRow(markup, tb.Btn{
+			Text: orgButtonLabel(o),
+			Data: "choice:products:" + services.ShortID(o.ID),
+		})
+	}
+	inlineRow(markup, backRow()...)
+
+	return Screen{
+		Text:   "📦 *Which organisation are the products for?*",
+		Markup: markup,
+	}.Send(c)
 }
 
 // renderContactsChoice is the contacts stage, mirroring the products stage.
@@ -254,7 +300,7 @@ func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) erro
 		tb.Btn{Text: "📨 Start a campaign", Data: "choice:campaign:"},
 	)
 	inlineRow(markup,
-		tb.Btn{Text: "📦 Products", Data: "choice:tpl:products"},
+		tb.Btn{Text: "📦 Products", Data: "choice:products:" + services.ShortID(profile.ID)},
 		tb.Btn{Text: "👥 Contacts", Data: "choice:contacts:"},
 	)
 	inlineRow(markup,
@@ -336,4 +382,20 @@ func (h *AdminHandler) noOrgMessage(c tb.Context) error {
 	return c.Send("I do not know which organisation this is for.\n\n"+
 		"Open one from *Organisations* on the dashboard, or use "+
 		"`/org setup <org>` and `/product new <org>`.", tb.ModeMarkdown)
+}
+
+// productChoiceMarkup is separate from the prose so the three paths can be
+// asserted without a Telegram connection.
+func productChoiceMarkup(short string) *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	inlineRow(m, tb.Btn{Text: "✍️ One at a time", Data: "choice:manual:" + short})
+	inlineRow(m,
+		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:products"},
+		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:products"},
+	)
+	inlineRow(m,
+		tb.Btn{Text: "👥 Contacts next", Data: "choice:contacts:"},
+		homeButton(),
+	)
+	return m
 }

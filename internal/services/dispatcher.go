@@ -349,8 +349,11 @@ func (c *SupabaseClient) MedicinesForCampaign(ctx context.Context, campaignID st
 		return c.ListMedicines(ctx, companyID, MaxCatalogueLoad)
 	}
 
+	// The same projection as the catalogue: a campaign renders its products into
+	// the message body, and reading only up to notes meant the message could
+	// never mention a strength or a brand.
 	rows, err := c.pool.Query(ctx, `
-		SELECT id, company_id, name, category, unit, price, stock_qty, expiry_date, notes, updated_at
+		SELECT `+adminMedicineColumns+`
 		  FROM medicines
 		 WHERE id = ANY($1)
 		 ORDER BY name
@@ -363,8 +366,7 @@ func (c *SupabaseClient) MedicinesForCampaign(ctx context.Context, campaignID st
 	var out []Medicine
 	for rows.Next() {
 		var m Medicine
-		if err := rows.Scan(&m.ID, &m.CompanyID, &m.Name, &m.Category, &m.Unit,
-			&m.Price, &m.StockQty, &m.ExpiryDate, &m.Notes, &m.UpdatedAt); err != nil {
+		if err := scanAdminMedicine(rows, &m); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
