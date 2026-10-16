@@ -30,11 +30,16 @@ type CompanyHandler struct {
 	// straight through. Optional: without it uploads fall back to the original
 	// importer.
 	imports *AdminHandler
+	// admin lets /start route an operator to the dashboard. It is the same
+	// handler WithImportHandler already attaches, so the wizard and the
+	// dashboard share one instance.
+	admin *AdminHandler
 }
 
 // WithImportHandler attaches the staged import path to the upload router.
 func (h *CompanyHandler) WithImportHandler(admin *AdminHandler) *CompanyHandler {
 	h.imports = admin
+	h.admin = admin
 	return h
 }
 
@@ -99,6 +104,15 @@ func (h *CompanyHandler) requireActiveCompany(ctx context.Context, c tb.Context)
 }
 
 func (h *CompanyHandler) handleStart(c tb.Context) error {
+	// An operator pressing /start wants the dashboard, not the company
+	// registration conversation. They are the one user for whom that flow is
+	// meaningless: they do not own an organisation, they administer all of
+	// them. Without this, /start answered "you are not registered yet" to the
+	// person who manages every registration in the system.
+	if h.admin != nil && h.admin.authz.IsAdmin(context.Background(), c.Sender().ID) {
+		return h.admin.renderDashboard(c)
+	}
+
 	args := strings.Fields(c.Text())
 	if len(args) > 1 {
 		// A deep link carries a namespaced payload, an invite code does not.

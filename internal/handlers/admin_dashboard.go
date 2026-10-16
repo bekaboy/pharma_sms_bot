@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/httpsms/telegram-bot/internal/keyboards"
-
 	"github.com/httpsms/telegram-bot/internal/fsm"
 	"github.com/httpsms/telegram-bot/internal/services"
 	tb "gopkg.in/telebot.v4"
@@ -26,6 +24,7 @@ const (
 	dashLicences = "dash:licences"
 	dashTemplate = "dash:template"
 	dashResume   = "dash:resume"
+	dashHome     = "dash:home"
 )
 
 func (h *AdminHandler) renderDashboard(c tb.Context) error {
@@ -49,29 +48,13 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 		lines = append(lines, "", "⏳ *You have an unfinished setup.*")
 	}
 
-	markup := &tb.ReplyMarkup{}
-	row1 := []tb.Btn{{Text: "➕ New organisation", Data: dashNewOrg}}
-	if h.inOnboarding(c) {
-		row1 = []tb.Btn{{Text: "⏯ Continue setup", Data: dashResume}}
-	}
-	markup.Inline(markup.Row(row1...))
-	markup.Inline(markup.Row(
-		tb.Btn{Text: "📋 Organisations", Data: dashOrgs},
-		tb.Btn{Text: "📄 Licences", Data: dashLicences},
-	))
-	markup.Inline(markup.Row(
-		tb.Btn{Text: "📥 Import", Data: dashImport},
-		tb.Btn{Text: "📊 Templates", Data: dashTemplate},
-	))
-	markup.Inline(markup.Row(
-		tb.Btn{Text: "📨 Campaigns", Data: dashCampaign},
-		tb.Btn{Text: "👥 Staff", Data: dashStaff},
-	))
+	markup := dashboardMarkup(h.inOnboarding(c))
 
-	// The promoter menu is a reply keyboard, and Telegram keeps its buttons
-	// until the keyboard is explicitly removed. Without this an operator still
-	// sees the old menu under the dashboard and taps it.
-	markup.RemoveKeyboard = true
+	// No RemoveKeyboard here. Telegram resolves a reply_markup carrying both
+	// remove_keyboard and inline_keyboard in favour of removing the keyboard,
+	// and the buttons are then silently dropped: the operator sees a bare text
+	// message and concludes the dashboard has no buttons. The leftover promoter
+	// keyboard is handled by redirecting an admin who taps one of its buttons.
 	return c.Send(strings.Join(lines, "\n"), markup)
 }
 
@@ -120,9 +103,7 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 		if err := respond(); err != nil {
 			return err
 		}
-		return c.Send("📨 *Campaigns*\n\nStart one with:\n`/compose <org>`\n\n"+
-			"Or open an organisation and use *Start a campaign*.",
-			keyboards.RemoveKeyboard(), tb.ModeMarkdown)
+		return h.renderCampaignPicker(c, ctx)
 	case dashStaff:
 		if err := respond(); err != nil {
 			return err
@@ -138,6 +119,11 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderTemplateChooser(c)
+	case dashHome:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderDashboard(c)
 	case dashResume:
 		if err := respond(); err != nil {
 			return err
@@ -149,10 +135,10 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 
 func (h *AdminHandler) renderTemplateChooser(c tb.Context) error {
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📦 Products", Data: "tplhelp:products"},
 		tb.Btn{Text: "👥 Contacts", Data: "tplhelp:contacts"},
-	))
+	)
 	return c.Send("📊 *Templates*\n\n"+
 		"Download a template, fill it in, and send the file back.\n"+
 		"Everything is previewed before it is written.", markup, tb.ModeMarkdown)
@@ -161,4 +147,120 @@ func (h *AdminHandler) renderTemplateChooser(c tb.Context) error {
 // handleDashboard is the /admin entry point: a menu, not a cheat sheet.
 func (h *AdminHandler) handleDashboard(c tb.Context) error {
 	return h.renderDashboard(c)
+}
+
+// dashboardMarkup builds the button grid.
+//
+// It is separated from rendering so a test can assert the dashboard actually
+// carries buttons, which is otherwise impossible without a live Telegram
+// context. The rows are appended with inlineRow rather than built with
+// ReplyMarkup.Inline, which assigns instead of appending and would keep only
+// the last row.
+func dashboardMarkup(resuming bool) *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+
+	primary := tb.Btn{Text: "➕ New organisation", Data: dashNewOrg}
+	if resuming {
+		primary = tb.Btn{Text: "⏯ Continue setup", Data: dashResume}
+	}
+	inlineRow(m, primary)
+	inlineRow(m,
+		tb.Btn{Text: "📋 Organisations", Data: dashOrgs},
+		tb.Btn{Text: "📄 Licences", Data: dashLicences},
+	)
+	inlineRow(m,
+		tb.Btn{Text: "📥 Import", Data: dashImport},
+		tb.Btn{Text: "📊 Templates", Data: dashTemplate},
+	)
+	inlineRow(m,
+		tb.Btn{Text: "📨 Campaigns", Data: dashCampaign},
+		tb.Btn{Text: "👥 Staff", Data: dashStaff},
+	)
+	return m
+}
+
+// renderCampaignPicker lists the organisations a campaign could actually be
+// sent to, rather than naming a command.
+//
+// The button used to answer with "Start one with: /compose <org>", which is
+// the exact thing the dashboard exists to remove. It also cannot simply offer
+// every organisation: one with no products has nothing to promote and one with
+// no contacts has nobody to promote it to, so both are called out with the
+// missing piece rather than failing later inside the compose flow.
+func (h *AdminHandler) renderCampaignPicker(c tb.Context, ctx context.Context) error {
+	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{Limit: 50})
+	if err != nil {
+		return c.Send("❌ Could not load organisations.", errorButtons(dashCampaign), tb.ModeMarkdown)
+	}
+	if page.Empty() {
+		return c.Send("📨 *No campaigns yet.*\n\n"+
+			"Create an organisation first, then add products and contacts to it.",
+			onboardingButtons(), tb.ModeMarkdown)
+	}
+
+	// CompanySummary already carries the product and contact counts, so there
+	// is no need for a second query per organisation to decide readiness.
+	type candidate struct {
+		summary services.CompanySummary
+		ready   bool
+	}
+
+	var (
+		rows   []string
+		ready  []candidate
+		notYet []candidate
+	)
+	for _, item := range page.Items {
+		cand := candidate{
+			summary: item,
+			ready:   item.ProductCount > 0 && item.ContactCount > 0,
+		}
+		if cand.ready {
+			ready = append(ready, cand)
+			rows = append(rows, fmt.Sprintf("✅ *%s* — %d products · %d contacts",
+				escapeMD(item.Name), item.ProductCount, item.ContactCount))
+		} else {
+			notYet = append(notYet, cand)
+		}
+	}
+
+	markup := &tb.ReplyMarkup{}
+	if len(ready) > 0 {
+		for _, cand := range ready {
+			inlineRow(markup, tb.Btn{
+				Text: truncateLabel(cand.summary.Name),
+				Data: "camp:" + services.ShortID(cand.summary.ID),
+			})
+		}
+	}
+
+	body := "📨 *Campaigns*\n\n"
+	if len(ready) > 0 {
+		body += "*Ready to send*\n" + strings.Join(rows, "\n") + "\n\n"
+	}
+	if len(notYet) > 0 {
+		body += "*Not ready yet*\n"
+		for _, cand := range notYet {
+			var missing []string
+			if cand.summary.ProductCount == 0 {
+				missing = append(missing, "no products")
+			}
+			if cand.summary.ContactCount == 0 {
+				missing = append(missing, "no contacts")
+			}
+			body += fmt.Sprintf("⏸ *%s* — %s\n",
+				escapeMD(cand.summary.Name), strings.Join(missing, ", "))
+			// Sends them to the product template, which is the step that
+			// unblocks most of these, rather than to a screen explaining why
+			// nothing can be sent.
+			inlineRow(markup, tb.Btn{
+				Text: "➕ " + truncateLabel(cand.summary.Name),
+				Data: "choice:tpl:" + string(templateProducts),
+			})
+		}
+		body += "\n"
+	}
+	inlineRow(markup, backRow()...)
+
+	return c.Send(body+"Press an organisation to start a campaign with it.", markup, tb.ModeMarkdown)
 }

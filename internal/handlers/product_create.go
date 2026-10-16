@@ -184,13 +184,13 @@ func (h *AdminHandler) finishProductCreate(c tb.Context, ctx context.Context, us
 	}
 
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "➕ Add another", Data: "pnew:" + d["org_short"]},
 		tb.Btn{Text: "📷 Add photo", Data: "prod:" + services.ShortID(created.ID) + ":img"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "✅ Done with products", Data: "choice:contacts:"},
-	))
+	)
 
 	msg := fmt.Sprintf("✅ Created *%s*", escapeMD(created.Name)) +
 		fmt.Sprintf("\nID: `%s`", services.ShortID(created.ID))
@@ -226,12 +226,12 @@ func dosageFormKeyboard(options []string, step int) *tb.ReplyMarkup {
 	for _, opt := range options {
 		row = append(row, tb.Btn{Text: opt, Data: fmt.Sprintf("prodform:%s:%d", opt, step)})
 		if len(row) == 3 {
-			markup.Inline(markup.Row(row...))
+			inlineRow(markup, row...)
 			row = row[:0]
 		}
 	}
 	if len(row) > 0 {
-		markup.Inline(markup.Row(row...))
+		inlineRow(markup, row...)
 	}
 	return markup
 }

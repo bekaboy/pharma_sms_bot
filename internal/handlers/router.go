@@ -57,6 +57,8 @@ func (r *TextRouter) Handle(c tb.Context) error {
 			return r.admin.HandleText(c)
 		case fsm.StateContacts:
 			return r.admin.HandleContactsText(c, c.Text())
+		case fsm.StateOrgSearch:
+			return r.admin.HandleOrgSearchText(c, c.Text())
 		}
 	}
 

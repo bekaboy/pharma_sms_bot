@@ -308,22 +308,38 @@ func (h *AdminHandler) handleTemplate(c tb.Context) error {
 func (h *AdminHandler) handleStaff(c tb.Context) error {
 	staff, err := h.supabase.ListStaff(context.Background())
 	if err != nil {
-		return c.Send("Could not load admins.")
+		return c.Send("❌ Could not load admins.", errorButtons(dashStaff), tb.ModeMarkdown)
 	}
+
+	markup := &tb.ReplyMarkup{}
+
 	if len(staff) == 0 {
-		return c.Send("No admins configured. Add yourself:\n/staff/add <telegram id>")
+		// Previously this answered "/staff/add <telegram id>", which put the
+		// syntax back in front of the operator right after they asked for a
+		// button.
+		inlineRow(markup, tb.Btn{Text: "➕ Add an admin", Data: "staff:new"})
+		inlineRow(markup, backRow()...)
+		return c.Send("👥 *No admins configured.*\n\n"+
+			"Add yourself so you can manage organisations and campaigns.",
+			markup, tb.ModeMarkdown)
 	}
 
 	var sb strings.Builder
 	sb.WriteString("👥 *Admins*\n\n")
 	for _, s := range staff {
-		name := s.Name
-		if name == "" {
-			name = fmt.Sprintf("%d", s.TelegramID)
+		// The id used to be printed twice: once as the name when none was set,
+		// and again in the trailing backticks. The name is now used when there
+		// is one, and a telegram account with no name is described rather than
+		// shown as a bare number twice.
+		if s.Name != "" {
+			fmt.Fprintf(&sb, "• *%s* — %s\n", escapeMD(s.Name), s.Role)
+		} else {
+			fmt.Fprintf(&sb, "• Telegram `%d` — %s *(no name set)*\n", s.TelegramID, s.Role)
 		}
-		fmt.Fprintf(&sb, "• *%s* — %s (`%d`)\n", name, s.Role, s.TelegramID)
 	}
-	return c.Send(sb.String(), keyboards.RemoveKeyboard(), tb.ModeMarkdown)
+	inlineRow(markup, tb.Btn{Text: "➕ Add an admin", Data: "staff:new"})
+	inlineRow(markup, backRow()...)
+	return c.Send(sb.String(), markup, tb.ModeMarkdown)
 }
 
 func (h *AdminHandler) handleStaffAdd(c tb.Context) error {

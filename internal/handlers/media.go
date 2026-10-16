@@ -132,20 +132,23 @@ func (h *CompanyHandler) routePhoto(c tb.Context, ctx context.Context, photo *tb
 // is the natural reading of "attach the file I am looking at".
 //
 // Shared by the media and import paths, which is why it is a free function.
-func orgContext(ctx context.Context, c tb.Context, supabase *services.SupabaseClient, manager *fsm.Manager) (*services.Company, bool) {
+// picker is the keyboard shown when no organisation can be inferred. It is
+// supplied by the caller because this is a free function and cannot build one
+// itself, and the AdminHandler method is what knows how.
+func orgContext(ctx context.Context, c tb.Context, supabase *services.SupabaseClient, manager *fsm.Manager, picker *tb.ReplyMarkup) (*services.Company, bool) {
 	if company, _, err := supabase.GetCompanyForChat(ctx, c.Sender().ID); err == nil && company != nil {
 		return company, true
 	}
 
 	orgShort := manager.ActiveOrgShort(ctx, c.Sender().ID)
 	if orgShort == "" {
-		_ = c.Send("Which organisation is this for?\n\nSend `/org <id>` first, then attach the file.")
+		_ = c.Send("Which organisation is this for?\n\nPick one below, then attach the file.", picker)
 		return nil, false
 	}
 
 	company, err := supabase.ResolveCompany(ctx, orgShort)
 	if err != nil {
-		_ = c.Send("I lost track of which organisation you were working on. Send `/org <id>` first.")
+		_ = c.Send("I lost track of which organisation you were working on. Pick one below.", picker)
 		return nil, false
 	}
 	return company, true
@@ -187,7 +190,8 @@ func (h *CompanyHandler) attachProductPhoto(c tb.Context, ctx context.Context, c
 	// thing I am looking at".
 	productShort := h.fsm.ActiveProductShort(ctx, c.Sender().ID)
 	if productShort == "" {
-		return c.Send("🖼 Open a product first — send `/product <id>` — then attach the photo.")
+		return c.Send("🖼 Open a product first — use *Products* on an organisation — then attach the photo.",
+			h.pickerOrDefault())
 	}
 
 	product, err := h.supabase.ProductByShortID(ctx, productShort)
@@ -344,5 +348,31 @@ func sniffImageMIME(data []byte) string {
 
 // orgFor resolves the organisation the operator is working on.
 func (h *CompanyHandler) orgFor(ctx context.Context, c tb.Context) (*services.Company, bool) {
-	return orgContext(ctx, c, h.supabase, h.fsm)
+	return orgContext(ctx, c, h.supabase, h.fsm, h.pickerOrDefault())
+}
+
+// pickerOrDefault lets the company-side handlers reuse the admin organisation
+// picker. It falls back to onboarding buttons when no admin handler is attached,
+// which is the standalone-company configuration.
+func (h *CompanyHandler) pickerOrDefault() *tb.ReplyMarkup {
+	if h.admin == nil {
+		return onboardingButtons()
+	}
+	return h.admin.orgPicker()
+}
+
+// orgPicker offers the organisations as buttons, so "which organisation is this
+// for" is answered by pressing one rather than by recalling a short id.
+func (h *AdminHandler) orgPicker() *tb.ReplyMarkup {
+	ctx := context.Background()
+	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{Limit: 20})
+	if err != nil || page.Empty() {
+		return onboardingButtons()
+	}
+	m := &tb.ReplyMarkup{}
+	for _, o := range page.Items {
+		inlineRow(m, tb.Btn{Text: truncateLabel(o.Name), Data: "org:" + services.ShortID(o.ID)})
+	}
+	inlineRow(m, backRow()...)
+	return m
 }

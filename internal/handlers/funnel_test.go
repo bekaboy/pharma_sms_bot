@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/httpsms/telegram-bot/internal/services"
+	tb "gopkg.in/telebot.v4"
 )
 
 // Every callback payload the funnel sends must route to a real handler. A typo
@@ -170,6 +171,50 @@ func TestTruncateLabel(t *testing.T) {
 	for i, r := range got {
 		if r == '�' {
 			t.Errorf("truncation produced an invalid rune at %d: %q", i, got)
+		}
+	}
+}
+
+// Every callback payload the admin navigation sends must resolve, and must be
+// operator-gated. A typo in a Data string renders a button that does nothing.
+func TestNavCallbackPayloadsRoute(t *testing.T) {
+	h := &CallbackHandler{admin: &AdminHandler{}}
+	for _, p := range []string{
+		"dash:home", "dash:neworg", "dash:orgs", "dash:import",
+		"dash:campaign", "dash:staff", "dash:licences", "dash:template",
+		"dash:resume",
+		"staff:new",
+		"camp:abc123def456",
+		"orgs:search", "orgs:new",
+	} {
+		route, ok := h.routeFor(p)
+		if !ok {
+			t.Errorf("%q has no route", p)
+			continue
+		}
+		if !route.admin {
+			t.Errorf("%q is not admin-gated", p)
+		}
+	}
+}
+
+// The dashboard must never set RemoveKeyboard: Telegram resolves a reply_markup
+// carrying both flags in favour of removing the keyboard, and the buttons are
+// silently dropped. The operator then sees bare text and reports that the
+// dashboard has no buttons, which is exactly what happened.
+func TestNoScreenCombinesRemoveKeyboardWithButtons(t *testing.T) {
+	for name, m := range map[string]*tb.ReplyMarkup{
+		"dashboard":      dashboardMarkup(false),
+		"onboarding":     onboardingButtons(),
+		"error":          errorButtons(""),
+		"nextStep":       nextStepHint("go", dashNewOrg),
+		"orgPickerEmpty": onboardingButtons(),
+	} {
+		if m.RemoveKeyboard {
+			t.Errorf("%s sets RemoveKeyboard alongside inline buttons", name)
+		}
+		if len(m.InlineKeyboard) == 0 {
+			t.Errorf("%s has no buttons", name)
 		}
 	}
 }

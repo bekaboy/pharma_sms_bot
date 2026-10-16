@@ -62,7 +62,7 @@ func (h *AdminHandler) handleProductCallback(c tb.Context, data string) error {
 			if page.HasNext() {
 				nav = append(nav, tb.Btn{Text: "▶️", Data: "proddup:next"})
 			}
-			markup.Inline(markup.Row(nav...))
+			inlineRow(markup, nav...)
 		}
 		return SendChunked(c, sb.String(), markup)
 

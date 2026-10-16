@@ -27,18 +27,33 @@ func (h *AdminHandler) registerImportRoutes(g tb.MiddlewareFunc) {
 }
 
 func (h *AdminHandler) handleImportHelp(c tb.Context) error {
+	// This used to print all fourteen product columns as a wall of backticked
+	// names for the operator to transcribe by hand. The templates carry the
+	// same information in a form that can be filled in and sent straight back,
+	// so the help now offers those and keeps the full reference one tap away.
+	markup := &tb.ReplyMarkup{}
+	inlineRow(markup,
+		tb.Btn{Text: "📄 Products CSV", Data: "tpl:products:csv"},
+		tb.Btn{Text: "📊 Products Excel", Data: "tpl:products:xlsx"},
+	)
+	inlineRow(markup,
+		tb.Btn{Text: "📄 Contacts CSV", Data: "tpl:contacts:csv"},
+		tb.Btn{Text: "📊 Contacts Excel", Data: "tpl:contacts:xlsx"},
+	)
+	inlineRow(markup,
+		tb.Btn{Text: "📋 Column reference", Data: "tplhelp:products"},
+		tb.Btn{Text: "🏢 Organisations", Data: dashOrgs},
+	)
+	inlineRow(markup, backRow()...)
+
 	return c.Send(
-		"📥 *Catalogue import*\n\n"+
-			"Attach a **CSV** or **.xlsx** file. The rows are staged and shown to you "+
-			"first — nothing is written until you confirm.\n\n"+
-			"*Product columns* (only `name` is required):\n"+
-			"`name, brand, generic_name, strength, dosage_form, manufacturer, pack_size, "+
-			"rx_required, category, unit, price, stock, expiry, notes`\n\n"+
-			"*Contact columns* (only `phone_number` is required):\n"+
-			"`phone_number, name, company_name, region, tags, tier`\n\n"+
-			"A file in the original 7-column product format still imports. "+
+		"📥 *Import*\n\n"+
+			"Download a template, fill it in, and send the file back here. "+
+			"Everything is shown to you before a single row is written.\n\n"+
+			"You can also attach a file straight away.\n\n"+
+			"*Only `name` is required for products, `phone_number` for contacts.*\n\n"+
 			"Consent is never changed by a file: a contact who opted out stays opted out.",
-		tb.ModeMarkdown)
+		markup, tb.ModeMarkdown)
 }
 
 // handleImportUpload stages an attached catalogue or contact file.
@@ -182,10 +197,10 @@ func (h *AdminHandler) sendImportPreview(c tb.Context, ctx context.Context, comp
 
 	short := services.ShortID(batch.ID)
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "✅ Apply", Data: "imp:" + short + ":apply"},
 		tb.Btn{Text: "🗑 Discard", Data: "imp:" + short + ":discard"},
-	))
+	)
 
 	notice := ""
 	if batch.Kind == services.ImportContacts {
@@ -330,5 +345,5 @@ func (h *AdminHandler) handleImportCallback(c tb.Context, data string) error {
 
 // orgFor resolves the organisation the operator is working on.
 func (h *AdminHandler) orgFor(ctx context.Context, c tb.Context) (*services.Company, bool) {
-	return orgContext(ctx, c, h.supabase, h.fsm)
+	return orgContext(ctx, c, h.supabase, h.fsm, h.orgPicker())
 }

@@ -94,7 +94,9 @@ func (h *AdminHandler) handleOrgsPaged(c tb.Context) error {
 		if search != "" {
 			return c.Send(fmt.Sprintf("No organisation matches %q.", search))
 		}
-		return c.Send("No organisations yet. Use /org new to create one.")
+		return c.Send("🏢 *No organisations yet.*\n\n"+
+			"Create the first one and I will walk you through its details, "+
+			"then help you add products and contacts.", onboardingButtons(), tb.ModeMarkdown)
 	}
 
 	title := "🏢 *Organisations*"
@@ -131,10 +133,10 @@ func (h *AdminHandler) handleOrgsPaged(c tb.Context) error {
 	}
 
 	markup := PageNav("orgs:list", page.HasPrev(), page.HasNext())
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "🔍 Search", Data: "orgs:search"},
 		tb.Btn{Text: "➕ New", Data: "orgs:new"},
-	))
+	)
 	return SendChunked(c, sb.String(), markup)
 }
 
@@ -324,14 +326,14 @@ func (h *AdminHandler) showOrgProfile(c tb.Context, comp *services.Company) erro
 
 	short := services.ShortID(p.ID)
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "✏️ Edit", Data: "org:" + short + ":edit"},
 		tb.Btn{Text: "📄 Licence", Data: "org:" + short + ":lic"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "✅ Activate", Data: "org:" + short + ":active"},
 		tb.Btn{Text: "🗑 Delete", Data: "org:" + short + ":del"},
-	))
+	)
 	return c.Send(sb.String(), markup, tb.ModeMarkdown)
 }
 
@@ -369,13 +371,13 @@ func (h *AdminHandler) handleOrgNewCommand(c tb.Context) error {
 	// are offered rather than left as a field the operator has to discover.
 	short := services.ShortID(comp.ID)
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "🏢 Company info", Data: "org:" + short + ":setup"},
 		tb.Btn{Text: "📄 Add licence", Data: "org:" + short + ":lic"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "📦 Add products", Data: "org:" + short + ":import"},
-	))
+	)
 	msg += "\n\nNext: \"🏢 Company info\" to enter contact and licence details, " +
 		"or \"/product new\" to add the catalogue."
 	return c.Send(msg, markup)
@@ -400,10 +402,12 @@ func (h *AdminHandler) handleLicenses(c tb.Context) error {
 
 	page, err := h.supabase.ExpiringLicences(ctx, days, offset, limit)
 	if err != nil {
-		return c.Send("Could not load licences.")
+		return c.Send("❌ Could not load licences.", errorButtons(dashLicences), tb.ModeMarkdown)
 	}
 	if page.Empty() {
-		return c.Send(fmt.Sprintf("No licences expiring within %d days. ✅", days))
+		return c.Send(fmt.Sprintf("✅ *No licences expiring within %d days.*\n\n"+
+			"Licences are recorded when an organisation is created.", days),
+			nextStepHint("➕ New organisation", dashNewOrg), tb.ModeMarkdown)
 	}
 
 	var sb strings.Builder

@@ -35,6 +35,8 @@ const (
 	// The contacts stage: no per-row questions, but tracked so an
 	// interrupted onboarding can be resumed.
 	StateContacts = "contacts"
+	// A free-text search over organisations, started from the search button.
+	StateOrgSearch = "org_search"
 )
 
 const (

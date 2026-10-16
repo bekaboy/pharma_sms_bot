@@ -62,6 +62,10 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 	// templates, and the product builder's own buttons. All operator-only.
 	case strings.HasPrefix(data, "dash:"):
 		return callbackRoute{admin: true, handler: h.admin.handleDashboardCell}, true
+	case strings.HasPrefix(data, "staff:"):
+		return callbackRoute{admin: true, handler: h.admin.handleStaffNavCallback}, true
+	case strings.HasPrefix(data, "camp:"):
+		return callbackRoute{admin: true, handler: h.admin.handleCampaignPickCallback}, true
 	case strings.HasPrefix(data, "choice:"):
 		return callbackRoute{admin: true, handler: h.admin.handleOnboardingChoice}, true
 	case strings.HasPrefix(data, "tpl:"):

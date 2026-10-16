@@ -144,26 +144,26 @@ func (h *AdminHandler) renderFormatChooser(c tb.Context, kind templateKind) erro
 			"Consent is never changed by a file: a contact who opted out stays opted out."
 	}
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📄 CSV", Data: "tpl:" + string(kind) + ":csv"},
 		tb.Btn{Text: "📊 Excel", Data: "tpl:" + string(kind) + ":xlsx"},
-	))
+	)
 	return c.Send(title+"\n\n"+note, markup, tb.ModeMarkdown)
 }
 
 // renderProductChoice is shown the moment an organisation is finished.
 func (h *AdminHandler) renderProductChoice(c tb.Context, org *services.Company) error {
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:products"},
 		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:products"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "✍️ One at a time", Data: "choice:manual:" + services.ShortID(org.ID)},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "⏭️ Later", Data: "choice:contacts:"},
-	))
+	)
 
 	return c.Send(fmt.Sprintf(
 		"📦 *How would you like to add products for %s?*\n\n"+
@@ -180,13 +180,13 @@ func (h *AdminHandler) renderContactsChoice(c tb.Context, ctx context.Context) e
 	}
 
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:contacts"},
 		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:contacts"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "✅ Done — show me the summary", Data: "choice:review:"},
-	))
+	)
 
 	return c.Send(fmt.Sprintf(
 		"👥 *Contacts for %s*\n\n"+
@@ -240,17 +240,17 @@ func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) erro
 	}
 
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📨 Start a campaign", Data: "choice:campaign:"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "📦 Products", Data: "choice:tpl:products"},
 		tb.Btn{Text: "👥 Contacts", Data: "choice:contacts:"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "✏️ Edit details", Data: "choice:edit:"},
 		tb.Btn{Text: "✅ Done", Data: "choice:finish:"},
-	))
+	)
 
 	footer := "\n\nPress *Start a campaign* to send a message to these contacts."
 	if products == 0 {

@@ -115,7 +115,7 @@ func (h *AdminHandler) templateFollowUp(c tb.Context, kind templateKind) string 
 	if org != nil {
 		row = append(row, tb.Btn{Text: "🏢 " + truncateLabel(org.Name), Data: "org:" + services.ShortID(org.ID)})
 	}
-	markup.Inline(markup.Row(row...))
+	inlineRow(markup, row...)
 
 	if kind == templateProducts {
 		msg += fmt.Sprintf("\n\nOnly `name` is required. Add %s to send them to customers.", noun)
@@ -157,10 +157,10 @@ func (h *AdminHandler) handleTemplateHelpCallback(c tb.Context, data string) err
 	}
 
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📄 CSV", Data: "tpl:" + string(kind) + ":csv"},
 		tb.Btn{Text: "📊 Excel", Data: "tpl:" + string(kind) + ":xlsx"},
-	))
+	)
 	return c.Send(b.String(), markup)
 }
 

@@ -261,14 +261,14 @@ func (h *AdminHandler) finishCompanySetup(c tb.Context, ctx context.Context, use
 	_ = h.supabase.MarkCompanyProfileComplete(ctx, companyID, userID)
 
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "📦 Add products", Data: "choice:tpl:products"},
 		tb.Btn{Text: "📄 Upload licence", Data: "org:" + orgShort + ":lic"},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "✏️ Edit details", Data: "choice:edit:"},
 		tb.Btn{Text: "👥 Contacts next", Data: "choice:contacts:"},
-	))
+	)
 
 	header := "✅ *Company setup finished*" + formatNote(note)
 	return c.Send(header+"\n\n"+renderCompanyProfileSummary(profile), markup)

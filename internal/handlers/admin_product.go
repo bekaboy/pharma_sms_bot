@@ -211,7 +211,7 @@ func productListMarkup(spec productListSpec, page services.Page[services.Medicin
 			Data: encodeProductList(spec.orgShort, f.code, 0),
 		})
 	}
-	markup.Inline(markup.Row(chips...))
+	inlineRow(markup, chips...)
 
 	if page.HasPrev() || page.HasNext() {
 		var nav []tb.Btn
@@ -221,7 +221,7 @@ func productListMarkup(spec productListSpec, page services.Page[services.Medicin
 		if page.HasNext() {
 			nav = append(nav, tb.Btn{Text: "▶️", Data: encodeProductList(spec.orgShort, spec.filter.code, page.NextOffset())})
 		}
-		markup.Inline(markup.Row(nav...))
+		inlineRow(markup, nav...)
 	}
 	return markup
 }
@@ -293,7 +293,7 @@ func (h *AdminHandler) handleProductMissingImages(c tb.Context) error {
 		if page.HasNext() {
 			nav = append(nav, tb.Btn{Text: "▶️", Data: "proddup:next"})
 		}
-		markup.Inline(markup.Row(nav...))
+		inlineRow(markup, nav...)
 	}
 	return SendChunked(c, sb.String(), markup)
 }
@@ -482,13 +482,13 @@ func (h *AdminHandler) showProductDetail(c tb.Context, p *services.MedicineListI
 
 	short := services.ShortID(p.ID)
 	markup := &tb.ReplyMarkup{}
-	markup.Inline(markup.Row(
+	inlineRow(markup,
 		tb.Btn{Text: "✏️ Edit", Data: fmt.Sprintf("%s:%s:edit", cbProductItem, short)},
 		tb.Btn{Text: "🖼 Photo", Data: fmt.Sprintf("%s:%s:img", cbProductItem, short)},
-	))
-	markup.Inline(markup.Row(
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "🗑 Delete", Data: fmt.Sprintf("%s:%s:del", cbProductItem, short)},
-	))
+	)
 	return c.Send(sb.String(), markup, tb.ModeMarkdown)
 }
 

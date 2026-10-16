@@ -55,10 +55,10 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 		return h.renderOrgList(c, page)
 
 	case "search":
-		if err := c.Respond(&tb.CallbackResponse{Text: "Send /org find <name>"}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send("🔍 Send `/org find <name>` to search organisations by name, location or invite code.")
+		return h.startOrgSearch(c)
 
 	case "new":
 		// The button starts the wizard rather than printing a command to type.

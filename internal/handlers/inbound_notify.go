@@ -61,9 +61,9 @@ func (h *AdminHandler) InboundNotifier() func(services.InboundNotification) {
 
 		short := services.ShortID(n.CompanyID)
 		markup := &tb.ReplyMarkup{}
-		markup.Inline(markup.Row(
+		inlineRow(markup,
 			tb.Btn{Text: "🏢 Open organisation", Data: "org:" + short},
-		))
+		)
 
 		if _, err := h.bot.Send(&tb.Chat{ID: chatID}, sb.String(), markup, tb.ModeMarkdown); err != nil {
 			// A failed notification must not stop the inbound pipeline; the
