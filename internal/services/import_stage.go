@@ -75,6 +75,15 @@ var ErrImportNotStaged = errors.New("that import has already been applied or dis
 // Every row is recorded, including the ones that would change nothing, so the
 // preview totals reconcile against the file: added + updated + unchanged + errors
 // always equals the number of data rows.
+// nullableJSON maps empty JSON to a SQL NULL, so the nullable "previous"
+// column really is NULL rather than the JSON literal null.
+func nullableJSON(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return string(b)
+}
+
 func (c *SupabaseClient) StageImport(ctx context.Context, kind, companyID, fileName string, rows []ImportRow, byAdmin int64) (*ImportBatch, error) {
 	if kind != ImportProducts && kind != ImportContacts {
 		return nil, fmt.Errorf("unknown import kind %q", kind)
@@ -130,12 +139,17 @@ func (c *SupabaseClient) StageImport(ctx context.Context, kind, companyID, fileN
 		// A key that appears twice in one file is reported rather than applied
 		// twice: which of the two wins would be arbitrary, and the catalogue
 		// would depend on row order.
+		//
+		// The JSON is bound as a string, not as []byte. pgx sends a []byte as
+		// BYTEA, and Postgres cannot cast BYTEA to jsonb, so every staged row
+		// used to fail with "invalid input syntax for type json" and an import
+		// never reached the preview at all.
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO import_batch_rows (batch_id, row_number, key, action, payload, previous, error)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)
 			ON CONFLICT (batch_id, key) DO NOTHING
 		`, batch.ID, rows[i].RowNumber, rows[i].Key, rows[i].Action,
-			payload, previous, rows[i].Error); err != nil {
+			string(payload), nullableJSON(previous), rows[i].Error); err != nil {
 			return nil, fmt.Errorf("stage row %d: %w", rows[i].RowNumber, err)
 		}
 

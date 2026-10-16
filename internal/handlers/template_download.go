@@ -113,7 +113,7 @@ func (h *AdminHandler) templateFollowUp(c tb.Context, kind templateKind) string 
 	markup := &tb.ReplyMarkup{}
 	row := []tb.Btn{{Text: "📋 Column reference", Data: "tplhelp:" + string(kind)}}
 	if org != nil {
-		row = append(row, tb.Btn{Text: "🏢 " + truncateLabel(org.Name), Data: "org:" + services.ShortID(org.ID)})
+		row = append(row, tb.Btn{Text: "🏢 " + truncateLabel(org.Name), Data: "org:" + services.ShortID(org.ID) + ":view"})
 	}
 	inlineRow(markup, row...)
 

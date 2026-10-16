@@ -87,11 +87,16 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 
 // handleOrgEntityCallback handles per-organisation buttons.
 func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx context.Context) error {
-	if len(parts) < 3 {
+	if len(parts) < 2 {
 		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
 	}
 
-	shortID, action := parts[1], parts[2]
+	shortID := parts[1]
+	// A payload may carry no action at all, which means "open the profile".
+	action := "view"
+	if len(parts) > 2 {
+		action = parts[2]
+	}
 
 	comp, err := h.supabase.ResolveCompany(ctx, shortID)
 	if errors.Is(err, services.ErrNotFound) {
@@ -102,6 +107,17 @@ func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx
 	}
 
 	switch action {
+	case "view", "":
+		// "view" is the default. Several screens build an organisation button,
+		// and a payload without an action segment used to be answered with
+		// "Bad action", because this handler requires three segments. Defaulting
+		// here means a two-segment payload opens the profile rather than
+		// failing, and an explicit "view" is preferred so the intent is clear.
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.showOrgProfile(c, comp)
+
 	case "edit":
 		if err := c.Respond(&tb.CallbackResponse{Text: "Editing " + comp.Name}); err != nil {
 			return err

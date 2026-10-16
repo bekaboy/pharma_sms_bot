@@ -161,7 +161,7 @@ func (h *AdminHandler) runOrgSearch(c tb.Context, ctx context.Context, term stri
 	for _, o := range page.Items {
 		rows = append(rows, fmt.Sprintf("*%s*\n   `%s` · %s",
 			escapeMD(o.Name), services.ShortID(o.ID), o.Location))
-		inlineRow(markup, tb.Btn{Text: truncateLabel(o.Name), Data: "org:" + services.ShortID(o.ID)})
+		inlineRow(markup, tb.Btn{Text: truncateLabel(o.Name), Data: "org:" + services.ShortID(o.ID) + ":view"})
 	}
 	inlineRow(markup, backRow()...)
 

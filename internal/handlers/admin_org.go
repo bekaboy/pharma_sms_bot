@@ -133,10 +133,21 @@ func (h *AdminHandler) handleOrgsPaged(c tb.Context) error {
 	}
 
 	markup := PageNav("orgs:list", page.HasPrev(), page.HasNext())
+
+	// One button per organisation. The list previously offered only Search and
+	// New, so the only way to open one was to type its short id, which is the
+	// exact thing the list exists to avoid.
+	for _, o := range page.Items {
+		inlineRow(markup, tb.Btn{
+			Text: orgButtonLabel(o),
+			Data: "org:" + services.ShortID(o.ID) + ":view",
+		})
+	}
 	inlineRow(markup,
 		tb.Btn{Text: "🔍 Search", Data: "orgs:search"},
 		tb.Btn{Text: "➕ New", Data: "orgs:new"},
 	)
+	inlineRow(markup, homeButton())
 	return SendChunked(c, sb.String(), markup)
 }
 
@@ -487,4 +498,21 @@ func (h *AdminHandler) showOrgLicences(c tb.Context, comp *services.Company) err
 	}
 
 	return c.Send(sb.String(), tb.ModeMarkdown)
+}
+
+// orgButtonLabel names a button for an organisation, disambiguating by status
+// and location so two organisations in the same city are still tellable apart.
+func orgButtonLabel(o services.CompanySummary) string {
+	mark := "✅"
+	switch o.Status {
+	case services.CompanyPending:
+		mark = "⏳"
+	case services.CompanySuspended:
+		mark = "⏸"
+	}
+	label := mark + " " + truncateLabel(o.Name)
+	if o.Location != "" {
+		label += " · " + truncateLabel(o.Location)
+	}
+	return label
 }

@@ -199,11 +199,14 @@ func (h *AdminHandler) sendImportPreview(c tb.Context, ctx context.Context, comp
 		}
 	}
 
-	short := services.ShortID(batch.ID)
+	// The full id, not the short one. CommitImport looks the batch up with
+	// "WHERE id = $1" against a uuid column, and import_batches has no short_id
+	// column, so a 12-character short id matched nothing and Apply could never
+	// succeed. The payload is 4 + 36 + 6 bytes, well inside Telegram's 64.
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
-		tb.Btn{Text: "✅ Apply", Data: "imp:" + short + ":apply"},
-		tb.Btn{Text: "🗑 Discard", Data: "imp:" + short + ":discard"},
+		tb.Btn{Text: "✅ Apply", Data: "imp:" + batch.ID + ":apply"},
+		tb.Btn{Text: "🗑 Discard", Data: "imp:" + batch.ID + ":discard"},
 	)
 
 	notice := ""

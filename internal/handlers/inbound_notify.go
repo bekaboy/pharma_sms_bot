@@ -62,7 +62,7 @@ func (h *AdminHandler) InboundNotifier() func(services.InboundNotification) {
 		short := services.ShortID(n.CompanyID)
 		markup := &tb.ReplyMarkup{}
 		inlineRow(markup,
-			tb.Btn{Text: "🏢 Open organisation", Data: "org:" + short},
+			tb.Btn{Text: "🏢 Open organisation", Data: "org:" + short + ":view"},
 		)
 
 		if _, err := h.bot.Send(&tb.Chat{ID: chatID}, sb.String(), markup, tb.ModeMarkdown); err != nil {

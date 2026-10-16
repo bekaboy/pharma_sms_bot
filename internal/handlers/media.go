@@ -371,7 +371,7 @@ func (h *AdminHandler) orgPicker() *tb.ReplyMarkup {
 	}
 	m := &tb.ReplyMarkup{}
 	for _, o := range page.Items {
-		inlineRow(m, tb.Btn{Text: truncateLabel(o.Name), Data: "org:" + services.ShortID(o.ID)})
+		inlineRow(m, tb.Btn{Text: truncateLabel(o.Name), Data: "org:" + services.ShortID(o.ID) + ":view"})
 	}
 	inlineRow(m, backRow()...)
 	return m

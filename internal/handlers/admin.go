@@ -71,7 +71,19 @@ func (h *AdminHandler) RegisterRoutes() {
 }
 
 // args returns the words after the command, e.g. /org approve CODE -> ["approve","CODE"]
+// args returns the words after the command.
+//
+// A callback carries no command arguments, and this returns nothing for one.
+// It used to read c.Text() unconditionally, and for a callback query telebot
+// resolves that to the text of the message the button is attached to. So
+// pressing a dashboard button ran the handler with the whole dashboard as its
+// argument: "Organisations" searched for "Admin Organisations: 1 active ..."
+// and reported that no organisation matched. Any handler that parses arguments
+// and is reachable from a button was affected, not just this one.
 func args(c tb.Context) []string {
+	if c.Callback() != nil {
+		return nil
+	}
 	fields := strings.Fields(c.Text())
 	if len(fields) < 2 {
 		return nil
