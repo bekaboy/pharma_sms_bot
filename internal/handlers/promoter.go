@@ -26,6 +26,17 @@ type PromoterHandler struct {
 	// them, and r2 supplies the public base for product images.
 	telegram *services.TelegramSender
 	r2       *services.R2Client
+	// admin renders the dashboard instead, so an operator who taps a leftover
+	// promoter button lands somewhere useful rather than in a flow that is not
+	// theirs. telebot keeps one handler per button text, so this cannot be done
+	// by registering the button twice.
+	admin *AdminHandler
+}
+
+// WithAdminHandler attaches the dashboard used to redirect operators.
+func (h *PromoterHandler) WithAdminHandler(a *AdminHandler) *PromoterHandler {
+	h.admin = a
+	return h
 }
 
 func NewPromoterHandler(bot *tb.Bot, supabase *services.SupabaseClient, fsm *fsm.Manager, httpsms *services.HTTPSMSClient, allowed map[int64]bool, cfg config.Config, telegram *services.TelegramSender, r2 *services.R2Client) *PromoterHandler {
@@ -60,8 +71,17 @@ func (h *PromoterHandler) RegisterRoutes() {
 // guard wraps every promoter handler with authorization. Promoter commands can
 // message every customer, so an empty allowlist denies everyone rather than
 // defaulting to open access.
+//
+// An operator is redirected to the dashboard first. The promoter menu is a
+// reply keyboard, and Telegram keeps those buttons on screen until the
+// keyboard is explicitly removed, so an admin who signed in before the
+// dashboard existed still has them. Tapping one landed them in a campaign flow
+// that says "no companies registered" while the dashboard sat one command away.
 func (h *PromoterHandler) guard(next tb.HandlerFunc) tb.HandlerFunc {
 	return func(c tb.Context) error {
+		if h.admin != nil && h.admin.authz.IsAdmin(context.Background(), c.Sender().ID) {
+			return h.admin.renderDashboard(c)
+		}
 		if len(h.allowed) == 0 {
 			return c.Send("⛔️ Promoter access is not configured. Set PROMOTER_TELEGRAM_IDS on the server.")
 		}

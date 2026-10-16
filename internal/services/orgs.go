@@ -352,8 +352,14 @@ func (c *SupabaseClient) GetCompanyForChat(ctx context.Context, chatID int64) (*
 		comp   Company
 		status string
 	)
+	// The column list is spelled out rather than interpolated. This query used
+	// to contain a literal "%s", which pgx does not substitute -- it only
+	// understands $N placeholders -- so Postgres received the percent sign and
+	// failed to parse the statement. Every caller therefore saw a hard error
+	// where "no rows" was the expected answer, and /start reported that the
+	// registration check had failed rather than that nothing was registered.
 	err := c.pool.QueryRow(ctx, `
-		SELECT %s, status
+		SELECT id, name, telegram_chat_id, api_key, invite_code, created_at, status
 		FROM companies
 		WHERE telegram_chat_id = $1 AND deleted_at IS NULL
 	`, chatID).Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey,

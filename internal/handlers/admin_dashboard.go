@@ -68,6 +68,10 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 		tb.Btn{Text: "👥 Staff", Data: dashStaff},
 	))
 
+	// The promoter menu is a reply keyboard, and Telegram keeps its buttons
+	// until the keyboard is explicitly removed. Without this an operator still
+	// sees the old menu under the dashboard and taps it.
+	markup.RemoveKeyboard = true
 	return c.Send(strings.Join(lines, "\n"), markup)
 }
 

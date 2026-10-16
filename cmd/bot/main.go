@@ -209,6 +209,10 @@ func main() {
 	// promoter flows.
 	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender)
 	adminHandler.RegisterRoutes()
+	// The promoter menu predates the dashboard, and Telegram keeps a reply
+	// keyboard on screen until it is removed. Operators tapping the old buttons
+	// are redirected to the dashboard rather than into a campaign flow.
+	promoterHandler.WithAdminHandler(adminHandler)
 
 	textRouter := handlers.NewTextRouter(bot, companyHandler, promoterHandler, registrationHandler, adminHandler, fsmManager)
 	textRouter.Register()
