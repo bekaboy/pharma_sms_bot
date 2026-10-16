@@ -61,10 +61,13 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 		return c.Send("🔍 Send `/org find <name>` to search organisations by name, location or invite code.")
 
 	case "new":
-		if err := c.Respond(&tb.CallbackResponse{Text: "Send /org new <name> [location]"}); err != nil {
+		// The button starts the wizard rather than printing a command to type.
+		// An operator who pressed a button expects to answer questions, not to
+		// be told the syntax of a command.
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send("➕ Send `/org new <name> [location]`\n\nExample: `/org new Acme Pharma Addis Ababa`")
+		return h.startNewOrgWizard(c)
 
 	case "lic":
 		offset := callbackOffset(c, action == "next")

@@ -185,8 +185,11 @@ func (h *AdminHandler) finishProductCreate(c tb.Context, ctx context.Context, us
 
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(markup.Row(
+		tb.Btn{Text: "➕ Add another", Data: "pnew:" + d["org_short"]},
 		tb.Btn{Text: "📷 Add photo", Data: "prod:" + services.ShortID(created.ID) + ":img"},
-		tb.Btn{Text: "➕ Another product", Data: "pnew:" + d["org_short"]},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "✅ Done with products", Data: "choice:contacts:"},
 	))
 
 	msg := fmt.Sprintf("✅ Created *%s*", escapeMD(created.Name)) +

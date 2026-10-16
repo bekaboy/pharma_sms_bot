@@ -1,0 +1,329 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/httpsms/telegram-bot/internal/services"
+	tb "gopkg.in/telebot.v4"
+)
+
+// The funnel after an organisation exists: products, then contacts, then a
+// ready review that hands off to composing.
+//
+// Each stage is skippable and every stage is reachable again from the review,
+// so an operator who only has a spreadsheet is never forced through a
+// one-question-at-a-time dialogue they did not ask for.
+
+const (
+	choiceTemplate = "choice:tpl:"
+	choiceUpload   = "choice:upload:"
+	choiceManual   = "choice:manual:"
+	choiceContacts = "choice:contacts:"
+	choiceReview   = "choice:review:"
+	choiceCampaign = "choice:campaign:"
+	choiceProduct  = "choice:products:"
+	choiceFinish   = "choice:finish:"
+	choiceEdit     = "choice:edit:"
+)
+
+// stageProducts and stageContacts are the two onboarding stages, tracked as a
+// value so the review screen can say which one an operator is returning to.
+const (
+	stageProducts = "products"
+	stageContacts = "contacts"
+)
+
+// handleOnboardingChoice routes the funnel's buttons.
+func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
+	ctx := context.Background()
+	parts := strings.SplitN(strings.TrimPrefix(data, "choice:"), ":", 2)
+	if len(parts) != 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "Bad request", ShowAlert: true})
+	}
+	action, arg := parts[0], parts[1]
+
+	respond := func() error { return c.Respond(&tb.CallbackResponse{}) }
+
+	switch action {
+	case "tpl":
+		if err := respond(); err != nil {
+			return err
+		}
+		kind := templateProducts
+		if arg == string(templateContacts) {
+			kind = templateContacts
+		}
+		return h.renderFormatChooser(c, kind)
+
+	case "upload":
+		if err := respond(); err != nil {
+			return err
+		}
+		org, ok := h.orgFor(ctx, c)
+		if !ok {
+			return h.noOrgMessage(c)
+		}
+		what := "products"
+		if arg == string(templateContacts) {
+			what = "contacts"
+		}
+		return c.Send(fmt.Sprintf("📥 *Upload %s*\n\nSend the %s file here as an attachment.\n"+
+			"I will show you exactly what would be written before anything is saved.\n\n"+
+			"Current organisation: *%s*", what, what, escapeMD(org.Name)), tb.ModeMarkdown)
+
+	case "manual":
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.startProductCreate(c, arg, "")
+
+	case "review":
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderReadyReview(c, ctx)
+
+	case "products":
+		if err := respond(); err != nil {
+			return err
+		}
+		org, ok := h.orgFor(ctx, c)
+		if !ok {
+			return h.noOrgMessage(c)
+		}
+		return c.Send(fmt.Sprintf("📋 *Products — %s*\n\n[%d] in the catalogue.\n\n"+
+			"[Get a template](%s)  ·  Upload a file  ·  Add one at a time",
+			escapeMD(org.Name), 0, ""), tb.ModeMarkdown)
+
+	case "contacts":
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderContactsChoice(c, ctx)
+
+	case "campaign":
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.startCampaignFromReview(c, ctx)
+
+	case "edit":
+		if err := respond(); err != nil {
+			return err
+		}
+		org, ok := h.orgFor(ctx, c)
+		if !ok {
+			return h.noOrgMessage(c)
+		}
+		return h.startCompanySetup(c, org.ID)
+
+	case "finish":
+		if err := respond(); err != nil {
+			return err
+		}
+		h.fsm.ClearState(ctx, c.Sender().ID)
+		return c.Send("✅ Done. Press *New organisation* on the dashboard to start another, "+
+			"or *Continue setup* to come back to this one.", tb.ModeMarkdown)
+	}
+	return c.Respond(&tb.CallbackResponse{Text: "Unknown action", ShowAlert: true})
+}
+
+// renderFormatChooser offers both encodings side by side.
+//
+// CSV opens anywhere; XLSX is what most office staff actually use, and excelize
+// is already a dependency because the importer reads workbooks.
+func (h *AdminHandler) renderFormatChooser(c tb.Context, kind templateKind) error {
+	title := "📦 *Products template*"
+	note := "Fill it in and send the file back. I will preview it before importing."
+	if kind == templateContacts {
+		title = "👥 *Contacts template*"
+		note = "Fill it in and send the file back.\n\n" +
+			"Consent is never changed by a file: a contact who opted out stays opted out."
+	}
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "📄 CSV", Data: "tpl:" + string(kind) + ":csv"},
+		tb.Btn{Text: "📊 Excel", Data: "tpl:" + string(kind) + ":xlsx"},
+	))
+	return c.Send(title+"\n\n"+note, markup, tb.ModeMarkdown)
+}
+
+// renderProductChoice is shown the moment an organisation is finished.
+func (h *AdminHandler) renderProductChoice(c tb.Context, org *services.Company) error {
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:products"},
+		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:products"},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "✍️ One at a time", Data: "choice:manual:" + services.ShortID(org.ID)},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "⏭️ Later", Data: "choice:contacts:"},
+	))
+
+	return c.Send(fmt.Sprintf(
+		"📦 *How would you like to add products for %s?*\n\n"+
+			"A template is quickest for a catalogue you already have in a spreadsheet.\n"+
+			"One at a time is quicker for two or three products.",
+		escapeMD(org.Name)), markup, tb.ModeMarkdown)
+}
+
+// renderContactsChoice is the contacts stage, mirroring the products stage.
+func (h *AdminHandler) renderContactsChoice(c tb.Context, ctx context.Context) error {
+	org, ok := h.orgFor(ctx, c)
+	if !ok {
+		return h.noOrgMessage(c)
+	}
+
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:contacts"},
+		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:contacts"},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "✅ Done — show me the summary", Data: "choice:review:"},
+	))
+
+	return c.Send(fmt.Sprintf(
+		"👥 *Contacts for %s*\n\n"+
+			"Contacts are the pharmacies and customers you message. A campaign needs them "+
+			"before it can send.\n\n"+
+			"📄 Get a template  ·  📥 Upload a file",
+		escapeMD(org.Name)), markup, tb.ModeMarkdown)
+}
+
+// renderReadyReview is the single screen the whole funnel is aimed at: what
+// exists, what is missing, and the two things worth doing next.
+func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) error {
+	org, ok := h.orgFor(ctx, c)
+	if !ok {
+		return h.noOrgMessage(c)
+	}
+	profile, err := h.supabase.LoadCompanyProfile(ctx, org.ID)
+	if err != nil {
+		return c.Send("❌ Could not load the organisation: " + err.Error())
+	}
+
+	medicines, _ := h.supabase.ListMedicines(ctx, org.ID, 5)
+	products := profile.ProductCount
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "📋 *%s*\n\n", escapeMD(profile.Name))
+	fmt.Fprintf(&b, "Products: %d", products)
+	if products > 0 {
+		b.WriteString("\n")
+		for _, m := range medicines {
+			line := fmt.Sprintf("  • %s", escapeMD(m.Name))
+			if detail := medicineDetail(m); detail != "" {
+				line += " — " + detail
+			}
+			b.WriteString(line + "\n")
+		}
+		if products > len(medicines) {
+			fmt.Fprintf(&b, "  … %d more\n", products-len(medicines))
+		}
+	}
+	fmt.Fprintf(&b, "\nContacts: %d", profile.ContactCount)
+
+	if profile.LicenseNumber == "" {
+		b.WriteString("\n\n⚠️ No licence recorded. Campaigns stay paused until one is added.")
+	} else if profile.LicenseExpiresAt != nil {
+		if days := daysUntil(*profile.LicenseExpiresAt); days < 0 {
+			fmt.Fprintf(&b, "\n\n⚠️ Licence expired %d days ago.", -days)
+		} else if days <= 60 {
+			fmt.Fprintf(&b, "\n\n⚠️ Licence expires in %d days.", days)
+		}
+	}
+
+	markup := &tb.ReplyMarkup{}
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "📨 Start a campaign", Data: "choice:campaign:"},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "📦 Products", Data: "choice:tpl:products"},
+		tb.Btn{Text: "👥 Contacts", Data: "choice:contacts:"},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "✏️ Edit details", Data: "choice:edit:"},
+		tb.Btn{Text: "✅ Done", Data: "choice:finish:"},
+	))
+
+	footer := "\n\nPress *Start a campaign* to send a message to these contacts."
+	if products == 0 {
+		footer = "\n\nAdd products before sending a campaign — there is nothing to promote yet."
+	} else if profile.ContactCount == 0 {
+		footer = "\n\nAdd contacts before sending a campaign — there is nobody to send it to."
+	}
+
+	return c.Send(b.String()+footer, markup, tb.ModeMarkdown)
+}
+
+func medicineDetail(m services.Medicine) string {
+	var parts []string
+	if m.Strength != "" {
+		parts = append(parts, m.Strength)
+	}
+	if m.DosageForm != "" {
+		parts = append(parts, m.DosageForm)
+	}
+	if p := services.PriceText(m.Price); p != "" {
+		parts = append(parts, p)
+	}
+	if s := services.StockText(m.StockQty); s != "" {
+		parts = append(parts, s)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// startCampaignFromReview hands the operator straight into composing.
+//
+// The onboarding state is cleared first. The compose flow owns its own FSM
+// state, and starting it while a wizard state is still open would leave the
+// wizard's data visible to the campaign flow and the operator's next message
+// would be answered by the wrong handler.
+func (h *AdminHandler) startCampaignFromReview(c tb.Context, ctx context.Context) error {
+	org, ok := h.orgFor(ctx, c)
+	if !ok {
+		return h.noOrgMessage(c)
+	}
+
+	profile, err := h.supabase.LoadCompanyProfile(ctx, org.ID)
+	if err != nil {
+		return c.Send("❌ Could not load the organisation: " + err.Error())
+	}
+	if profile.ProductCount == 0 {
+		return c.Send("⚠️ There are no products in *"+escapeMD(org.Name)+"* yet.\n\n"+
+			"Add products first, then come back.", tb.ModeMarkdown)
+	}
+	if profile.ContactCount == 0 {
+		return c.Send("⚠️ *"+escapeMD(org.Name)+"* has no contacts yet.\n\n"+
+			"Add contacts first, then come back.", tb.ModeMarkdown)
+	}
+
+	if err := h.fsm.ClearState(ctx, c.Sender().ID); err != nil {
+		return c.Send("❌ Could not clear the previous session: " + err.Error())
+	}
+	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(org.ID))
+
+	return c.Send(fmt.Sprintf("📨 *Campaign for %s*\n\n%d products · %d contacts.\n\n"+
+		"Send `/compose` to choose products and write the message.",
+		escapeMD(org.Name), profile.ProductCount, profile.ContactCount), tb.ModeMarkdown)
+}
+
+// sendNoActiveOrg explains the one situation where the funnel cannot continue:
+// the operator has no organisation selected. The staged import path and the
+// builders both resolve the organisation the same way, so a clear message here
+// saves repeating the failure at every later step.
+func (h *AdminHandler) sendNoActiveOrg() error {
+	return errors.New("no organisation selected")
+}
+
+func (h *AdminHandler) noOrgMessage(c tb.Context) error {
+	return c.Send("I do not know which organisation this is for.\n\n"+
+		"Open one from *Organisations* on the dashboard, or use "+
+		"`/org setup <org>` and `/product new <org>`.", tb.ModeMarkdown)
+}

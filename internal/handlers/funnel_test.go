@@ -1,0 +1,175 @@
+package handlers
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/httpsms/telegram-bot/internal/services"
+)
+
+// Every callback payload the funnel sends must route to a real handler. A typo
+// in a Data string is invisible until an operator taps the button and nothing
+// happens, and buttons are the entire point of this flow.
+func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
+	h := &CallbackHandler{admin: &AdminHandler{}}
+
+	payloads := []string{
+		dashNewOrg, dashOrgs, dashImport, dashCampaign, dashStaff,
+		dashLicences, dashTemplate, dashResume,
+
+		"choice:tpl:products", "choice:tpl:contacts",
+		"choice:upload:products", "choice:upload:contacts",
+		"choice:manual:abc123def456",
+		"choice:contacts:", "choice:review:", "choice:campaign:",
+		"choice:edit:", "choice:finish:",
+
+		"tpl:products:csv", "tpl:products:xlsx",
+		"tpl:contacts:csv", "tpl:contacts:xlsx",
+		"tplhelp:products", "tplhelp:contacts",
+
+		"pnew:abc123def456", "org:abc123def456:setup",
+	}
+
+	for _, p := range payloads {
+		route, ok := h.routeFor(p)
+		if !ok {
+			t.Errorf("%q has no route", p)
+			continue
+		}
+		// Everything here is operator-only. A recipient-facing payload would be
+		// a bug, since none of these should be reachable by a customer.
+		if !route.admin {
+			t.Errorf("%q is not admin-gated", p)
+		}
+	}
+}
+
+// Telegram caps callback_data at 64 bytes. A payload that exceeds it is rejected
+// by the API at send time, so the button silently never appears.
+func TestCallbackPayloadsFitTelegramLimit(t *testing.T) {
+	payloads := []string{
+		dashNewOrg, dashOrgs, dashImport, dashCampaign, dashStaff,
+		dashLicences, dashTemplate, dashResume,
+		"choice:tpl:products", "choice:upload:contacts",
+		"choice:manual:abc123def456", "choice:contacts:", "choice:review:",
+		"tpl:products:csv", "tpl:contacts:xlsx", "tplhelp:products",
+		"pnew:abc123def456", "org:abc123def456:setup",
+	}
+	for _, p := range payloads {
+		if len(p) > 64 {
+			t.Errorf("callback payload %q is %d bytes, Telegram allows 64", p, len(p))
+		}
+	}
+}
+
+// The name is the create step. Getting this wrong means the wizard asks for a
+// name, then tries to update a field on an organisation that does not exist.
+func TestCompanySetupStartsWithTheCreateStep(t *testing.T) {
+	if len(companySetupFields) == 0 {
+		t.Fatal("no company setup fields")
+	}
+	first := companySetupFields[0]
+	if first.key != "name" {
+		t.Errorf("first field is %q, want \"name\"", first.key)
+	}
+	if !first.required {
+		t.Error("name must be required: it is what the organisation is created from")
+	}
+}
+
+// hasRequiredFields gates the "done" shortcut, so it has to track the same
+// required set the questions declare.
+func TestHasRequiredFieldsTracksName(t *testing.T) {
+	data := map[string]string{}
+	if hasRequiredFields(data) {
+		t.Error("an empty profile must not satisfy the required fields")
+	}
+	data["name"] = "Acme"
+	if !hasRequiredFields(data) {
+		t.Error("a profile with a name should satisfy the required fields")
+	}
+}
+
+// The wizard's first question must never offer "skip" as a way past the name,
+// or an organisation is created with no name and the database rejects it.
+func TestNameQuestionIsMarkedRequired(t *testing.T) {
+	var name *setupField
+	for i := range companySetupFields {
+		if companySetupFields[i].key == "name" {
+			name = &companySetupFields[i]
+		}
+	}
+	if name == nil {
+		t.Fatal("no name field")
+	}
+	if !name.required {
+		t.Error("name is not marked required")
+	}
+	if len(name.example) == 0 {
+		t.Error("name has no example, so the operator has nothing to copy")
+	}
+}
+
+// A licence is deliberately not required, so the review screen has to say so
+// rather than letting an incomplete organisation look finished.
+func TestLicenceIsOptionalSoReviewMustWarn(t *testing.T) {
+	for _, f := range companySetupFields {
+		if f.key == "license_number" && f.required {
+			t.Error("licence number is required; the agreed design is optional but warned about")
+		}
+	}
+	// The warning itself is asserted through the handler in the live test; here
+	// we only pin that the field exists so it can be reported on.
+	found := false
+	for _, f := range companySetupFields {
+		if f.key == "license_number" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("licence number is not collected, so /licences can never be satisfied")
+	}
+}
+
+// medicineDetail is the product line on the review screen. An empty detail must
+// render as nothing rather than as a dangling separator.
+func TestMedicineDetail(t *testing.T) {
+	cases := []struct {
+		name string
+		in   services.Medicine
+		want string
+	}{
+		{"empty", services.Medicine{}, ""},
+		{"strength only", services.Medicine{Strength: "500mg"}, "500mg"},
+		{"no price", services.Medicine{Strength: "500mg", DosageForm: "tablet"}, "500mg · tablet"},
+		{"full", services.Medicine{
+			Strength: "500mg", DosageForm: "tablet", Price: 12.5, StockQty: 300,
+		}, "500mg · tablet · 12.50 ETB · 300 in stock"},
+		{"zero values are omitted", services.Medicine{DosageForm: "tablet", Price: 0, StockQty: 0}, "tablet"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := medicineDetail(tc.in); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A truncated button label must not cut mid-UTF8, which would produce a
+// replacement character in the button text.
+func TestTruncateLabel(t *testing.T) {
+	if got := truncateLabel("Acme"); got != "Acme" {
+		t.Errorf("short name changed: %q", got)
+	}
+	long := strings.Repeat("é", 40) // 80 bytes, 40 runes
+	got := truncateLabel(long)
+	if !strings.HasSuffix(got, "…") {
+		t.Errorf("long name was not truncated: %q", got)
+	}
+	for i, r := range got {
+		if r == '�' {
+			t.Errorf("truncation produced an invalid rune at %d: %q", i, got)
+		}
+	}
+}

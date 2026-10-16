@@ -34,6 +34,7 @@ type setupField struct {
 // licence, because that is the order an operator is asked the same questions in
 // on paper and answering out of order only makes them read ahead.
 var companySetupFields = []setupField{
+	{key: "name", label: "Organisation name", example: "Acme Pharmaceuticals PLC", required: true},
 	{key: "location", label: "Location / city", example: "Addis Ababa"},
 	{key: "address", label: "Full address", example: "Bole Sub City, Addis Ababa"},
 	{key: "phone", label: "Phone", example: "+251911234567"},
@@ -69,6 +70,63 @@ func (h *AdminHandler) handleOrgSetupCommand(c tb.Context) error {
 		return c.Send(fmt.Sprintf("❌ %s", err.Error()))
 	}
 	return h.startCompanySetup(c, comp.ID)
+}
+
+// startNewOrgWizard begins onboarding at step zero with no organisation in play,
+// so the first answer creates it. This is the button path from the dashboard,
+// and the one an operator actually uses.
+//
+// It reuses StateCompanySetup rather than adding a second state: the questions
+// after the name are identical, and two states over one question list is how
+// the two paths start disagreeing.
+func (h *AdminHandler) startNewOrgWizard(c tb.Context) error {
+	ctx := context.Background()
+
+	// Abandoning a half-finished organisation to start another would leave the
+	// first one pending forever with no way back, so it is refused explicitly
+	// rather than silently replaced.
+	if h.inOnboarding(c) {
+		return c.Send("⏳ You already have an unfinished setup.\n\n"+
+			"Press *Continue setup* to carry on, or send `cancel` to abandon it and start over.",
+			tb.ModeMarkdown)
+	}
+
+	if err := h.fsm.SetState(ctx, c.Sender().ID, fsm.StateCompanySetup, map[string]string{}, 0); err != nil {
+		return c.Send("❌ Could not start: " + err.Error())
+	}
+	return c.Send(nextSetupQuestion(0),
+		keyboards.SkipKeyboard(),
+		tb.ModeMarkdown)
+}
+
+// resumeOnboarding re-enters whatever wizard the sender left open, telling them
+// which question they are on rather than restarting.
+func (h *AdminHandler) resumeOnboarding(c tb.Context, ctx context.Context) error {
+	userID := c.Sender().ID
+	state, err := h.fsm.GetState(ctx, userID)
+	if err != nil || state == nil {
+		return c.Send("There is nothing to continue. Start from *New organisation* on the dashboard.")
+	}
+
+	switch state.State {
+	case fsm.StateCompanySetup:
+		if state.Step >= len(companySetupFields) {
+			return h.finishCompanySetup(c, ctx, userID, state.Data["company_id"], state.Data["org_short"], "")
+		}
+		return c.Send("⏯ Continuing organisation setup.\n\n"+nextSetupQuestion(state.Step),
+			keyboards.SkipKeyboard(), tb.ModeMarkdown)
+
+	case fsm.StateProductCreate:
+		if state.Step >= len(productCreateFields) {
+			return h.finishProductCreate(c, ctx, userID)
+		}
+		return c.Send("⏯ Continuing the product builder.\n\n"+
+			nextProductQuestion(state.Step, state.Step), keyboards.SkipKeyboard(), tb.ModeMarkdown)
+
+	case fsm.StateContacts:
+		return h.continueContacts(c, ctx, userID, state)
+	}
+	return c.Send("There is nothing to continue.")
 }
 
 // handleOrgSetupCommandWithID starts the wizard from an inline button, where the
@@ -111,9 +169,48 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 	}
 
 	companyID := state.Data["company_id"]
+	step := state.Step
+	if step < 0 || step >= len(companySetupFields) {
+		return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Setup finished.")
+	}
+	field := companySetupFields[step]
+
+	// The create path has no organisation yet, so the first answer becomes the
+	// name and creates it. Everything after that is the ordinary profile write.
+	// Two entry points, one state, one code path from step 1 onwards.
 	if companyID == "" {
+		if strings.EqualFold(strings.TrimSpace(text), "cancel") {
+			h.fsm.ClearState(ctx, userID)
+			return c.Send("Cancelled. No organisation was created.")
+		}
+		if !field.required {
+			return c.Send("❌ " + field.label + " is required to create an organisation.")
+		}
+		name := strings.TrimSpace(text)
+		if err := validateSetupField(field, name); err != nil {
+			return c.Send("❌ " + err.Error())
+		}
+
+		comp, err := h.supabase.CreateCompanyForAdmin(ctx, name, "", userID)
+		if err != nil {
+			return c.Send("❌ " + err.Error())
+		}
+		companyID = comp.ID
+		state.Data["company_id"] = companyID
+		state.Data["org_short"] = services.ShortID(companyID)
+		state.Data["name"] = name
+
+		if err := h.fsm.SetState(ctx, userID, fsm.StateCompanySetup, state.Data, step+1); err != nil {
+			return c.Send("✅ Created *" + escapeMD(name) + "*\n\n❌ But progress could not be saved: " + err.Error())
+		}
+		return c.Send(fmt.Sprintf("✅ Created *%s*\nID: `%s`\n\n%s",
+			escapeMD(name), services.ShortID(companyID), nextSetupQuestion(step+1)),
+			keyboards.SkipKeyboard(), tb.ModeMarkdown)
+	}
+
+	if strings.EqualFold(strings.TrimSpace(text), "cancel") {
 		h.fsm.ClearState(ctx, userID)
-		return c.Send("❌ This setup session has no organisation attached. Start again with `/org setup <org>`.")
+		return c.Send("Cancelled. Nothing was changed since your last answer.")
 	}
 
 	// "done" is accepted at any point so a short profile does not mean ten more
@@ -123,17 +220,6 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 			return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Location is required; enter it or `/org setup <org>` later to finish.")
 		}
 		return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Setup finished early.")
-	}
-
-	step := state.Step
-	if step < 0 || step >= len(companySetupFields) {
-		return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Setup finished.")
-	}
-	field := companySetupFields[step]
-
-	if strings.EqualFold(strings.TrimSpace(text), "cancel") {
-		h.fsm.ClearState(ctx, userID)
-		return c.Send("Cancelled. Nothing was changed since your last answer.")
 	}
 
 	if !isSkipToken(text) {
@@ -160,7 +246,7 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 	if step+1 >= len(companySetupFields) {
 		return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "")
 	}
-	return c.Send(nextSetupQuestion(step + 1))
+	return c.Send(nextSetupQuestion(step+1), keyboards.SkipKeyboard(), tb.ModeMarkdown)
 }
 
 // finishCompanySetup clears the session and shows what was recorded, so a
@@ -176,8 +262,12 @@ func (h *AdminHandler) finishCompanySetup(c tb.Context, ctx context.Context, use
 
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(markup.Row(
-		tb.Btn{Text: "📦 Add product", Data: "pnew:" + orgShort},
+		tb.Btn{Text: "📦 Add products", Data: "choice:tpl:products"},
 		tb.Btn{Text: "📄 Upload licence", Data: "org:" + orgShort + ":lic"},
+	))
+	markup.Inline(markup.Row(
+		tb.Btn{Text: "✏️ Edit details", Data: "choice:edit:"},
+		tb.Btn{Text: "👥 Contacts next", Data: "choice:contacts:"},
 	))
 
 	header := "✅ *Company setup finished*" + formatNote(note)

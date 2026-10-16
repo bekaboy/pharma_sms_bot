@@ -62,6 +62,7 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/submissions", g(h.handleSubmissions))
 	h.bot.Handle("/submission", g(h.handleSubmission))
 	h.bot.Handle("/templates", g(h.handleTemplates))
+	h.bot.Handle("/template-file", g(h.handleTemplateCommand))
 	h.bot.Handle("/template", g(h.handleTemplate))
 	h.bot.Handle("/staff", g(h.handleStaff))
 	h.bot.Handle("/staff/add", g(h.handleStaffAdd))
@@ -78,31 +79,6 @@ func args(c tb.Context) []string {
 	return fields[1:]
 }
 
-func (h *AdminHandler) handleDashboard(c tb.Context) error {
-	ctx := context.Background()
-
-	counts, err := h.supabase.CountCompaniesByStatus(ctx)
-	if err != nil {
-		return c.Send("Could not load organisations.")
-	}
-
-	staff, _ := h.supabase.ListStaff(ctx)
-
-	msg := fmt.Sprintf(`🛠 *Admin*
-
-Organisations: %d active · %d pending · %d suspended
-Admins: %d
-
-/orgs — list organisations
-/org/new — create one for a company
-/org approve CODE — approve a pending organisation
-/org CODE — details
-/staff — manage admins`,
-		counts[services.CompanyActive], counts[services.CompanyPending],
-		counts[services.CompanySuspended], len(staff))
-
-	return c.Send(msg, keyboards.RemoveKeyboard(), tb.ModeMarkdown)
-}
 func (h *AdminHandler) changeStatus(c tb.Context, status, success string) error {
 	a := args(c)
 	if len(a) < 1 {

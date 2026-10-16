@@ -57,6 +57,21 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{handler: h.admin.handleLeadCallback}, true
 	case strings.HasPrefix(data, "imp:"):
 		return callbackRoute{admin: true, handler: h.admin.handleImportCallback}, true
+
+	// The admin funnel: the dashboard menu, the onboarding stages, the import
+	// templates, and the product builder's own buttons. All operator-only.
+	case strings.HasPrefix(data, "dash:"):
+		return callbackRoute{admin: true, handler: h.admin.handleDashboardCell}, true
+	case strings.HasPrefix(data, "choice:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOnboardingChoice}, true
+	case strings.HasPrefix(data, "tpl:"):
+		return callbackRoute{admin: true, handler: h.admin.handleTemplateDownloadCallback}, true
+	case strings.HasPrefix(data, "tplhelp:"):
+		return callbackRoute{admin: true, handler: h.admin.handleTemplateHelpCallback}, true
+	case strings.HasPrefix(data, "pnew:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductNewCallback}, true
+	case strings.HasPrefix(data, "prodform:"):
+		return callbackRoute{admin: true, handler: h.admin.handleDosageFormCallback}, true
 	case strings.HasPrefix(data, cbProductList+":"),
 		strings.HasPrefix(data, cbProductItem+":"),
 		strings.HasPrefix(data, "proddup:"):

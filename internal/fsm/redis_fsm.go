@@ -32,6 +32,9 @@ const (
 	// /product add cannot accept on one command line.
 	StateCompanySetup  = "company_setup"
 	StateProductCreate = "product_create"
+	// The contacts stage: no per-row questions, but tracked so an
+	// interrupted onboarding can be resumed.
+	StateContacts = "contacts"
 )
 
 const (
