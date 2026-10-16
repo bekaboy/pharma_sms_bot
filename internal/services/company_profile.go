@@ -280,9 +280,16 @@ func (c *SupabaseClient) CreateCompanyForAdmin(ctx context.Context, name, locati
 		if err != nil {
 			return nil, err
 		}
+		// telegram_chat_id is left NULL rather than 0 for an unbound
+		// organisation. The live table carries a UNIQUE constraint on that
+		// column, so inserting 0 meant every admin-created organisation
+		// collided with the previous one and the second org could not be
+		// created at all. Postgres allows any number of NULLs in a unique
+		// index, and GetCompanyForChat matches on the id, so an unbound
+		// organisation is invisible to that lookup either way.
 		err = c.pool.QueryRow(ctx, `
 			INSERT INTO companies (name, telegram_chat_id, location, invite_code, notes, status)
-			VALUES ($1, 0, $2, $3, '', $4)
+			VALUES ($1, NULL, $2, $3, '', $4)
 			RETURNING id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
 		`, name, strings.TrimSpace(location), code, CompanyPending).Scan(
 			&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey, &comp.InviteCode, &comp.CreatedAt)
@@ -295,7 +302,10 @@ func (c *SupabaseClient) CreateCompanyForAdmin(ctx context.Context, name, locati
 		comp = Company{}
 	}
 	if comp.ID == "" {
-		return nil, fmt.Errorf("could not allocate a unique invite code; try again")
+		// The old message blamed the invite code for what was a collision on
+		// another column, which sent the operator looking in the wrong place.
+		return nil, fmt.Errorf("could not create the organisation after 5 attempts; " +
+			"a field already in use may be duplicated")
 	}
 
 	c.audit(ctx, byAdmin, "company.create", "companies", comp.ID, map[string]any{

@@ -92,13 +92,15 @@ func TestNoMarkupCombinesRemoveKeyboardWithInline(t *testing.T) {
 // than relying on the source scan alone.
 func TestDashboardSendsInlineButtons(t *testing.T) {
 	for _, resuming := range []bool{false, true} {
-		t.Run(fmt.Sprintf("resuming=%v", resuming), func(t *testing.T) {
-			assertDashboard(t, dashboardMarkup(resuming), resuming)
-		})
+		for _, pending := range []bool{false, true} {
+			t.Run(fmt.Sprintf("resuming=%v/pending=%v", resuming, pending), func(t *testing.T) {
+				assertDashboard(t, dashboardMarkup(resuming, pending), resuming, pending)
+			})
+		}
 	}
 }
 
-func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming bool) {
+func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming, pending bool) {
 	t.Helper()
 	if markup == nil {
 		t.Fatal("dashboardMarkup returned nil")
@@ -109,11 +111,15 @@ func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming bool) {
 	if len(markup.InlineKeyboard) == 0 {
 		t.Fatal("the dashboard has no inline buttons")
 	}
-	// Four rows, not one. ReplyMarkup.Inline assigns rather than appends, so
-	// building the grid with a call per row left only the last one, which read
-	// as missing buttons rather than as a bug.
-	if got := len(markup.InlineKeyboard); got != 4 {
-		t.Errorf("dashboard has %d button rows, want 4", got)
+	// Four rows, or five while the approval queue is non-empty. ReplyMarkup.Inline
+	// assigns rather than appends, so building the grid with a call per row left
+	// only the last one, which read as missing buttons rather than as a bug.
+	wantRows := 4
+	if pending {
+		wantRows = 5
+	}
+	if got := len(markup.InlineKeyboard); got != wantRows {
+		t.Errorf("dashboard has %d button rows, want %d", got, wantRows)
 	}
 
 	// When a setup is already open the primary button becomes "Continue setup"
@@ -183,7 +189,7 @@ func TestNavigationHelpersProduceButtons(t *testing.T) {
 		{"errorButtons(nil)", errorButtons("")},
 		{"errorButtons(retry)", errorButtons(dashOrgs)},
 		{"nextStepHint", nextStepHint("go", dashNewOrg)},
-		{"dashboardMarkup", dashboardMarkup(false)},
+		{"dashboardMarkup", dashboardMarkup(false, false)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

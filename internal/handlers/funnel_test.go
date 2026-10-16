@@ -204,7 +204,7 @@ func TestNavCallbackPayloadsRoute(t *testing.T) {
 // dashboard has no buttons, which is exactly what happened.
 func TestNoScreenCombinesRemoveKeyboardWithButtons(t *testing.T) {
 	for name, m := range map[string]*tb.ReplyMarkup{
-		"dashboard":      dashboardMarkup(false),
+		"dashboard":      dashboardMarkup(false, false),
 		"onboarding":     onboardingButtons(),
 		"error":          errorButtons(""),
 		"nextStep":       nextStepHint("go", dashNewOrg),

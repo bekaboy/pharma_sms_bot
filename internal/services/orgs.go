@@ -145,8 +145,8 @@ func (c *SupabaseClient) CreateCompany(ctx context.Context, name, notes string, 
 	// "not bound yet" sentinel and is rewritten when the owner registers.
 	row := c.pool.QueryRow(ctx, `
 		INSERT INTO companies (name, telegram_chat_id, notes, status)
-		VALUES ($1, 0, $2, $3)
-		RETURNING id, name, telegram_chat_id, api_key, invite_code, created_at
+		VALUES ($1, NULL, $2, $3)
+		RETURNING id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
 	`, name, notes, CompanyPending)
 
 	var comp Company
@@ -431,7 +431,7 @@ func (c *SupabaseClient) SelfRegisterCompany(ctx context.Context, name, notes st
 	newComp := c.pool.QueryRow(ctx, `
 		INSERT INTO companies (name, telegram_chat_id, notes, status)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, name, telegram_chat_id, api_key, invite_code, created_at
+		RETURNING id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
 	`, name, ownerChatID, strings.TrimSpace(notes), CompanyPending)
 
 	var created Company

@@ -143,12 +143,22 @@ func (h *AdminHandler) renderFormatChooser(c tb.Context, kind templateKind) erro
 		note = "Fill it in and send the file back.\n\n" +
 			"Consent is never changed by a file: a contact who opted out stays opted out."
 	}
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
+	return Screen{
+		Text:   title + "\n\n" + note,
+		Markup: formatChooserMarkup(kind),
+	}.Send(c)
+}
+
+// formatChooserMarkup is separate from the text so the screen contract can be
+// checked without a Telegram connection.
+func formatChooserMarkup(kind templateKind) *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	inlineRow(m,
 		tb.Btn{Text: "📄 CSV", Data: "tpl:" + string(kind) + ":csv"},
 		tb.Btn{Text: "📊 Excel", Data: "tpl:" + string(kind) + ":xlsx"},
 	)
-	return c.Send(title+"\n\n"+note, markup, tb.ModeMarkdown)
+	inlineRow(m, backRow()...)
+	return m
 }
 
 // renderProductChoice is shown the moment an organisation is finished.

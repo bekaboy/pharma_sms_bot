@@ -25,6 +25,7 @@ const (
 	dashTemplate = "dash:template"
 	dashResume   = "dash:resume"
 	dashHome     = "dash:home"
+	dashPending  = "dash:pending"
 )
 
 func (h *AdminHandler) renderDashboard(c tb.Context) error {
@@ -42,13 +43,22 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 		counts[services.CompanyActive], counts[services.CompanyPending], counts[services.CompanySuspended]))
 	lines = append(lines, fmt.Sprintf("Admins: %d", len(staff)))
 
+	// The pending queue is the one thing that needs a decision and is otherwise
+	// invisible, because nothing else in the system is blocked while it waits.
+	pending, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
+		Status: services.CompanyPending, Limit: 50,
+	})
+	if err == nil && !pending.Empty() {
+		lines = append(lines, "", fmt.Sprintf("⏳ *%d waiting for approval*", len(pending.Items)))
+	}
+
 	// A half-finished session is invisible otherwise, and the operator is left
 	// guessing whether their last answer was saved.
 	if h.inOnboarding(c) {
 		lines = append(lines, "", "⏳ *You have an unfinished setup.*")
 	}
 
-	markup := dashboardMarkup(h.inOnboarding(c))
+	markup := dashboardMarkup(h.inOnboarding(c), !pending.Empty())
 
 	// No RemoveKeyboard here. Telegram resolves a reply_markup carrying both
 	// remove_keyboard and inline_keyboard in favour of removing the keyboard,
@@ -119,6 +129,11 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderTemplateChooser(c)
+	case dashPending:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderPending(c, ctx)
 	case dashHome:
 		if err := respond(); err != nil {
 			return err
@@ -134,14 +149,22 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 }
 
 func (h *AdminHandler) renderTemplateChooser(c tb.Context) error {
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
+	return Screen{
+		Text: "📊 *Templates*\n\n" +
+			"Download a template, fill it in, and send the file back.\n" +
+			"Everything is previewed before it is written.",
+		Markup: templateChooserMarkup(),
+	}.Send(c)
+}
+
+func templateChooserMarkup() *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	inlineRow(m,
 		tb.Btn{Text: "📦 Products", Data: "tplhelp:products"},
 		tb.Btn{Text: "👥 Contacts", Data: "tplhelp:contacts"},
 	)
-	return c.Send("📊 *Templates*\n\n"+
-		"Download a template, fill it in, and send the file back.\n"+
-		"Everything is previewed before it is written.", markup, tb.ModeMarkdown)
+	inlineRow(m, backRow()...)
+	return m
 }
 
 // handleDashboard is the /admin entry point: a menu, not a cheat sheet.
@@ -156,7 +179,7 @@ func (h *AdminHandler) handleDashboard(c tb.Context) error {
 // context. The rows are appended with inlineRow rather than built with
 // ReplyMarkup.Inline, which assigns instead of appending and would keep only
 // the last row.
-func dashboardMarkup(resuming bool) *tb.ReplyMarkup {
+func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 	m := &tb.ReplyMarkup{}
 
 	primary := tb.Btn{Text: "➕ New organisation", Data: dashNewOrg}
@@ -164,6 +187,12 @@ func dashboardMarkup(resuming bool) *tb.ReplyMarkup {
 		primary = tb.Btn{Text: "⏯ Continue setup", Data: dashResume}
 	}
 	inlineRow(m, primary)
+
+	// The approval queue leads while it is non-empty: it is the only dashboard
+	// item that is time-sensitive and the only one with someone blocked.
+	if hasPending {
+		inlineRow(m, tb.Btn{Text: "⏳ Approve organisations", Data: dashPending})
+	}
 	inlineRow(m,
 		tb.Btn{Text: "📋 Organisations", Data: dashOrgs},
 		tb.Btn{Text: "📄 Licences", Data: dashLicences},

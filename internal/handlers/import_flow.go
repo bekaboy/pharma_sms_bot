@@ -31,29 +31,33 @@ func (h *AdminHandler) handleImportHelp(c tb.Context) error {
 	// names for the operator to transcribe by hand. The templates carry the
 	// same information in a form that can be filled in and sent straight back,
 	// so the help now offers those and keeps the full reference one tap away.
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
+	return Screen{
+		Text: "📥 *Import*\n\n" +
+			"Download a template, fill it in, and send the file back here. " +
+			"Everything is shown to you before a single row is written.\n\n" +
+			"You can also attach a file straight away.\n\n" +
+			"*Only `name` is required for products, `phone_number` for contacts.*\n\n" +
+			"Consent is never changed by a file: a contact who opted out stays opted out.",
+		Markup: importHelpMarkup(),
+	}.Send(c)
+}
+
+func importHelpMarkup() *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	inlineRow(m,
 		tb.Btn{Text: "📄 Products CSV", Data: "tpl:products:csv"},
 		tb.Btn{Text: "📊 Products Excel", Data: "tpl:products:xlsx"},
 	)
-	inlineRow(markup,
+	inlineRow(m,
 		tb.Btn{Text: "📄 Contacts CSV", Data: "tpl:contacts:csv"},
 		tb.Btn{Text: "📊 Contacts Excel", Data: "tpl:contacts:xlsx"},
 	)
-	inlineRow(markup,
+	inlineRow(m,
 		tb.Btn{Text: "📋 Column reference", Data: "tplhelp:products"},
 		tb.Btn{Text: "🏢 Organisations", Data: dashOrgs},
 	)
-	inlineRow(markup, backRow()...)
-
-	return c.Send(
-		"📥 *Import*\n\n"+
-			"Download a template, fill it in, and send the file back here. "+
-			"Everything is shown to you before a single row is written.\n\n"+
-			"You can also attach a file straight away.\n\n"+
-			"*Only `name` is required for products, `phone_number` for contacts.*\n\n"+
-			"Consent is never changed by a file: a contact who opted out stays opted out.",
-		markup, tb.ModeMarkdown)
+	inlineRow(m, backRow()...)
+	return m
 }
 
 // handleImportUpload stages an attached catalogue or contact file.
