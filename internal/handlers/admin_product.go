@@ -63,6 +63,7 @@ func (h *AdminHandler) registerProductRoutes(g tb.MiddlewareFunc) {
 	h.bot.Handle("/products", g(h.handleProductsCommand))
 	h.bot.Handle("/product", g(h.handleProductCommand))
 	h.bot.Handle("/product/add", g(h.handleProductAdd))
+	h.bot.Handle("/product/new", g(h.handleProductNewCommand))
 	h.bot.Handle("/product/find", g(h.handleProductFind))
 	h.bot.Handle("/product/dup", g(h.handleProductMissingImages))
 }

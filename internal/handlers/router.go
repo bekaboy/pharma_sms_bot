@@ -16,11 +16,12 @@ type TextRouter struct {
 	company      *CompanyHandler
 	promoter     *PromoterHandler
 	registration *registrationHandler
+	admin        *AdminHandler
 	fsm          *fsm.Manager
 }
 
-func NewTextRouter(bot *tb.Bot, company *CompanyHandler, promoter *PromoterHandler, registration *registrationHandler, manager *fsm.Manager) *TextRouter {
-	return &TextRouter{bot: bot, company: company, promoter: promoter, registration: registration, fsm: manager}
+func NewTextRouter(bot *tb.Bot, company *CompanyHandler, promoter *PromoterHandler, registration *registrationHandler, admin *AdminHandler, manager *fsm.Manager) *TextRouter {
+	return &TextRouter{bot: bot, company: company, promoter: promoter, registration: registration, admin: admin, fsm: manager}
 }
 
 func (r *TextRouter) Register() {
@@ -43,5 +44,19 @@ func (r *TextRouter) Handle(c tb.Context) error {
 	if err == nil && strings.HasPrefix(state, "compose_") {
 		return r.promoter.HandleText(c)
 	}
+
+	// The admin builders consume free text too. They are routed here rather than
+	// registered as a second tb.OnText handler, because telebot keys handlers by
+	// event name and a second registration would silently replace this one and
+	// break every other conversation.
+	if err == nil {
+		switch state {
+		case fsm.StateCompanySetup:
+			return r.admin.HandleText(c)
+		case fsm.StateProductCreate:
+			return r.admin.HandleText(c)
+		}
+	}
+
 	return r.company.HandleText(c)
 }

@@ -204,11 +204,14 @@ func main() {
 	registrationHandler := handlers.NewRegistrationHandler(bot, supabase, fsmManager)
 	registrationHandler.RegisterRoutes()
 
-	textRouter := handlers.NewTextRouter(bot, companyHandler, promoterHandler, registrationHandler, fsmManager)
-	textRouter.Register()
-
+	// Built before the text router, which dispatches into the admin builders
+	// (the guided company setup and product builder) as well as the company and
+	// promoter flows.
 	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender)
 	adminHandler.RegisterRoutes()
+
+	textRouter := handlers.NewTextRouter(bot, companyHandler, promoterHandler, registrationHandler, adminHandler, fsmManager)
+	textRouter.Register()
 	// Bulk catalogue and contact uploads are staged and previewed rather than
 	// applied straight through.
 	companyHandler.WithImportHandler(adminHandler)

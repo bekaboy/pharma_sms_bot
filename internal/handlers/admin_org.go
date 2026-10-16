@@ -29,6 +29,7 @@ func (h *AdminHandler) registerOrgRoutes(g tb.MiddlewareFunc) {
 	h.bot.Handle("/org", g(h.handleOrgCommand))
 	h.bot.Handle("/org/new", g(h.handleOrgNewCommand))
 	h.bot.Handle("/org/find", g(h.handleOrgFind))
+	h.bot.Handle("/org/setup", g(h.handleOrgSetupCommand))
 	h.bot.Handle("/licenses", g(h.handleLicenses))
 }
 
@@ -369,11 +370,14 @@ func (h *AdminHandler) handleOrgNewCommand(c tb.Context) error {
 	short := services.ShortID(comp.ID)
 	markup := &tb.ReplyMarkup{}
 	markup.Inline(markup.Row(
+		tb.Btn{Text: "🏢 Company info", Data: "org:" + short + ":setup"},
 		tb.Btn{Text: "📄 Add licence", Data: "org:" + short + ":lic"},
 	))
 	markup.Inline(markup.Row(
 		tb.Btn{Text: "📦 Add products", Data: "org:" + short + ":import"},
 	))
+	msg += "\n\nNext: \"🏢 Company info\" to enter contact and licence details, " +
+		"or \"/product new\" to add the catalogue."
 	return c.Send(msg, markup)
 }
 

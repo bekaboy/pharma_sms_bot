@@ -28,6 +28,10 @@ const (
 	StateComposePreview      = "compose_preview"
 	StateComposeRecipients   = "compose_recipients"
 	StateComposeConfirm      = "compose_confirm"
+	// Admin-driven builders: a guided pass over the fields /org new and
+	// /product add cannot accept on one command line.
+	StateCompanySetup  = "company_setup"
+	StateProductCreate = "product_create"
 )
 
 const (

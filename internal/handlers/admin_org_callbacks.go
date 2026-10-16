@@ -108,6 +108,15 @@ func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx
 			comp.Name, services.ShortID(comp.ID),
 			strings.Join(services.EditableCompanyFields(), "`, `")))
 
+	case "setup":
+		if err := c.Respond(&tb.CallbackResponse{Text: "Setting up " + comp.Name}); err != nil {
+			return err
+		}
+		// Re-enter through the command handler so there is exactly one code path
+		// that starts the wizard, and the inline button and the typed command
+		// cannot drift apart.
+		return h.handleOrgSetupCommandWithID(c, comp.ID)
+
 	case "lic":
 		if err := c.Respond(&tb.CallbackResponse{Text: "Licence for " + comp.Name}); err != nil {
 			return err
