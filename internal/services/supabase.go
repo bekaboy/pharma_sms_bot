@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,20 @@ func NewSupabaseClient(databaseURL string) (*SupabaseClient, error) {
 	config.MaxConnIdleTime = 30 * time.Minute
 	config.HealthCheckPeriod = time.Minute
 
+	// A transaction pooler hands the same backend connection to whichever
+	// client asks next, so a named prepared statement prepared by one request
+	// can still be on the wire when a different request reuses that slot. pgx
+	// caches statements under generated names, and the collision surfaces as
+	// SQLSTATE 42P05 "prepared statement already exists".
+	//
+	// QueryExecModeExec keeps the extended protocol but sends Parse/Bind/Execute
+	// per call without the cache, which is what a transaction pooler requires.
+	// Only applied to pooler DSNs: a direct connection benefits from the cache,
+	// and silently degrading it would be a needless throughput cost.
+	if usesTransactionPooler(databaseURL) {
+		config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	}
+
 	pool, err := pgxpool.NewWithConfig(context.Background(), config)
 	if err != nil {
 		return nil, fmt.Errorf("create pool: %w", err)
@@ -45,6 +60,25 @@ func NewSupabaseClient(databaseURL string) (*SupabaseClient, error) {
 	}
 
 	return &SupabaseClient{pool: pool}, nil
+}
+
+// usesTransactionPooler reports whether the DSN points at a connection pooler
+// that multiplexes rather than pins sessions. Both the Supabase pooler and a
+// bare pgbouncer port qualify; anything else is assumed to be a direct
+// connection where statement caching is safe.
+func usesTransactionPooler(databaseURL string) bool {
+	parsed, err := url.Parse(databaseURL)
+	if err != nil {
+		return false
+	}
+	if strings.Contains(strings.ToLower(parsed.Hostname()), "pooler") {
+		return true
+	}
+	switch parsed.Port() {
+	case "6543", "6432":
+		return true
+	}
+	return false
 }
 
 func (c *SupabaseClient) Close() {

@@ -144,11 +144,33 @@ func TestSendPolicyLocalHourUsesTimezone(t *testing.T) {
 }
 
 // An unknown timezone must not stop sends: being an hour out is a much smaller
-// problem than a campaign that never runs.
+// problem than a campaign that never runs. The fallback is UTC, so the invariant
+// is that an unparseable zone behaves exactly like an explicit UTC policy.
+//
+// The instant is fixed deliberately. An earlier version of this test passed
+// time.Now(), which made it pass or fail depending on the hour the suite ran:
+// within a 09-21 window the fallback was "blocked", so it agreed by accident,
+// and outside that window it failed even though sending correctly proceeded.
 func TestSendPolicyUnknownTimezoneDoesNotBlock(t *testing.T) {
-	policy := &SendPolicy{Timezone: "Not/AZone", QuietStart: 9, QuietEnd: 21}
-	if ok, _ := policy.WithinQuietHours(time.Now()); !ok {
-		t.Error("an unknown timezone must fall back rather than block every send")
+	unknown := &SendPolicy{Timezone: "Not/AZone", QuietStart: 9, QuietEnd: 21}
+	explicitUTC := &SendPolicy{Timezone: "UTC", QuietStart: 9, QuietEnd: 21}
+
+	for _, hour := range []int{0, 7, 9, 15, 21, 23} {
+		at := time.Date(2026, 3, 1, hour, 30, 0, 0, time.UTC)
+
+		got, gotErr := unknown.WithinQuietHours(at)
+		want, wantErr := explicitUTC.WithinQuietHours(at)
+		if got != want || (gotErr == nil) != (wantErr == nil) {
+			t.Errorf("%02d:00 UTC: unknown zone gave (%v, %v), want the UTC policy's (%v, %v)",
+				hour, got, gotErr, want, wantErr)
+		}
+	}
+
+	// And the window still applies: an unknown zone must not disable quiet
+	// hours entirely, which is the failure mode "fail open" invites.
+	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	if within, _ := unknown.WithinQuietHours(at); !within {
+		t.Error("12:00 should be inside a 09-21 quiet window")
 	}
 }
 
