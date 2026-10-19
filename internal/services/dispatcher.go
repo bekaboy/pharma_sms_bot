@@ -177,6 +177,14 @@ func (d *Dispatcher) drain(ctx context.Context) {
 		}
 		outcome, err := d.runs(ctx, &campaign, bodyFor)
 		if err != nil {
+			// Losing the race to another run is not a campaign failure: the
+			// other run is sending it, and stamping 'failed' here would
+			// contradict a campaign that is in fact going out.
+			if errors.Is(err, ErrCampaignAlreadyRunning) {
+				log.Printf("dispatcher: campaign %s is already being dispatched elsewhere; leaving it",
+					ShortID(campaign.ID))
+				continue
+			}
 			log.Printf("dispatcher: campaign %s failed: %v", ShortID(campaign.ID), err)
 			if err := d.supabase.SetCampaignStatus(ctx, campaign.ID, CampaignFailed); err != nil {
 				log.Printf("dispatcher: could not mark campaign %s failed: %v", ShortID(campaign.ID), err)
@@ -263,6 +271,44 @@ func (c *SupabaseClient) ClaimableCampaigns(ctx context.Context, limit int) ([]D
 // Generous enough that a slow run is never stolen from: the sender reclaims
 // individual recipients only after ten minutes, so this must be longer.
 var stalledWorkerAfter = 15 * time.Minute
+
+// ClaimCampaignRun takes the campaign's single dispatch lease for one worker
+// run, reporting whether it was granted.
+//
+// The lease is the same heartbeat the background dispatcher reads: a campaign
+// that is queued or paused is free, and one already being dispatched is free
+// only once its heartbeat has gone stale, which means the run that held it
+// died. Without this, a button press and the dispatcher's poll could both pick
+// up the same campaign and run it at the same time: each would report to the
+// operator, each would finalise the status, and the slower one could reclaim
+// the other's in-flight recipients and send them twice.
+func (c *SupabaseClient) ClaimCampaignRun(ctx context.Context, campaignID, workerID string) (bool, error) {
+	tag, err := c.pool.Exec(ctx, `
+		UPDATE campaigns
+		   SET worker_id = $2, heartbeat_at = now(), status = $3
+		 WHERE id = $1
+		   AND (status = ANY($4)
+		        OR (status = $3 AND (heartbeat_at IS NULL OR heartbeat_at < now() - $5::interval)))
+	`, campaignID, workerID, CampaignSending,
+		[]string{CampaignQueued, CampaignPaused},
+		fmt.Sprintf("%d seconds", int(stalledWorkerAfter.Seconds())))
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ReleaseCampaignRun hands the dispatch lease back when a run ends.
+//
+// Guarded on the worker id so a run that was taken over while it was stalled
+// cannot clear the lease of the worker that took over.
+func (c *SupabaseClient) ReleaseCampaignRun(ctx context.Context, campaignID, workerID string) error {
+	_, err := c.pool.Exec(ctx, `
+		UPDATE campaigns SET worker_id = '', heartbeat_at = NULL
+		 WHERE id = $1 AND worker_id = $2
+	`, campaignID, workerID)
+	return err
+}
 
 // HeartbeatCampaign records that a worker is alive and driving a campaign.
 func (c *SupabaseClient) HeartbeatCampaign(ctx context.Context, campaignID, workerID string) error {

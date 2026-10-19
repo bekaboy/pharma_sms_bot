@@ -240,6 +240,14 @@ func (c *SupabaseClient) FindBuyerByPhone(ctx context.Context, companyID, phone 
 // Consent is per contact, and it can be withdrawn after the fact even when it
 // was agreed up front, so this has to work in both directions and has to
 // record which direction it moved.
+//
+// Withdrawing consent also cancels this contact's queued recipients, in every
+// campaign of the organisation, including one running right now. Consent was
+// previously checked only when the recipients were staged, so a STOP that
+// arrived after staging was recorded, acknowledged to the operator, and then
+// ignored by the sender, which went on to text someone who had just asked it to
+// stop. Rows already in 'sending' are left alone: the message is gone and the
+// worker records its true outcome.
 func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone string, optIn bool) error {
 	tag, err := c.pool.Exec(ctx,
 		`UPDATE buyers SET opt_in = $3 WHERE company_id = $1 AND phone_number = $2`,
@@ -250,7 +258,62 @@ func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone str
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	if !optIn {
+		if _, err := c.CancelQueuedForPhone(ctx, companyID, phone); err != nil {
+			// The opt-out itself is recorded; failing to cancel the queue is
+			// still worth surfacing because those rows will now be closed by
+			// the sweep at the start of the next dispatch instead.
+			return fmt.Errorf("record opt-out but cancel queued recipients: %w", err)
+		}
+	}
 	return nil
+}
+
+// CancelQueuedForPhone closes every recipient still waiting to be sent for one
+// contact of an organisation. It returns how many were cancelled.
+func (c *SupabaseClient) CancelQueuedForPhone(ctx context.Context, companyID, phone string) (int, error) {
+	tag, err := c.pool.Exec(ctx, `
+		UPDATE campaign_messages cm
+		   SET status = $3, error = 'contact opted out'
+		  FROM campaigns c
+		 WHERE c.company_id = $1
+		   AND cm.campaign_id = c.id
+		   AND cm.phone_number = $2
+		   AND cm.status = $4
+	`, companyID, phone, MsgFailed, MsgPending)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// CloseOptedOutRecipients closes a campaign's queued recipients whose contact
+// has since withdrawn consent.
+//
+// This is the sweep the sender runs before claiming: CancelQueuedForPhone
+// handles a STOP that arrives through the reply handler, but a row can also
+// become unsendable while nobody is looking, and leaving it queued would hold
+// the campaign open forever. The claim itself also refuses such rows, so the
+// ordering here is a convenience, not the guarantee.
+func (c *SupabaseClient) CloseOptedOutRecipients(ctx context.Context, campaignID string) (int, error) {
+	tag, err := c.pool.Exec(ctx, `
+		UPDATE campaign_messages cm
+		   SET status = $2, error = 'contact opted out'
+		  FROM campaigns c
+		 WHERE cm.campaign_id = $1
+		   AND c.id = cm.campaign_id
+		   AND cm.status = $3
+		   AND EXISTS (
+		       SELECT 1 FROM buyers b
+		        WHERE b.company_id = c.company_id
+		          AND b.phone_number = cm.phone_number
+		          AND b.opt_in = false
+		   )
+	`, campaignID, MsgFailed, MsgPending)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // ClaimInboundMessage records a reply, reporting whether it is new.

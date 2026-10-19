@@ -97,6 +97,25 @@ func (c *SupabaseClient) MarkSendFailed(ctx context.Context, campaignID, phone, 
 	return err
 }
 
+// MarkSendUnknown closes a recipient whose delivery outcome cannot be
+// determined: the request to the API failed in a way that may still have been
+// accepted (a timeout, a dropped connection, a 5xx from the proxy in front of
+// the API).
+//
+// It is deliberately not 'failed'. Retrying such a row is what sends a
+// recipient the same SMS twice, and the operator pays for both; recording a
+// plain failure would also be a lie, because the message may well be on its
+// way. The row keeps no provider_message_id, so reconciliation against the
+// httpSMS message log leaves it alone and a human decides what to do with it.
+func (c *SupabaseClient) MarkSendUnknown(ctx context.Context, campaignID, phone, reason string) error {
+	_, err := c.pool.Exec(ctx, `
+		UPDATE campaign_messages
+		   SET status = $3, error = $4, attempts = attempts + 1
+		 WHERE campaign_id = $1 AND phone_number = $2
+	`, campaignID, phone, MsgUnknown, reason)
+	return err
+}
+
 // ReconcileCampaignDelivery joins the campaign ledger against the httpSMS
 // messages table (same database) and moves each recipient to its true delivery
 // state. It returns the number of rows whose status changed.

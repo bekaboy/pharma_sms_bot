@@ -2,9 +2,12 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +26,15 @@ const (
 // It is a normal stop condition, not a failure: the worker parks the campaign
 // and it resumes tomorrow.
 var ErrDailyBudgetExhausted = errors.New("daily sending budget exhausted")
+
+// ErrCampaignAlreadyRunning means another run holds this campaign's dispatch
+// lease, so this one must not start a second sender over the same recipients.
+var ErrCampaignAlreadyRunning = errors.New("another dispatch is already running for this campaign")
+
+// runHeartbeatEvery is how often a held dispatch lease is refreshed. It has to
+// be comfortably shorter than stalledWorkerAfter, or a long campaign would look
+// abandoned while it is still sending.
+const runHeartbeatEvery = 60 * time.Second
 
 // SenderConfig configures the paced, resumable send worker.
 type SenderConfig struct {
@@ -137,21 +149,39 @@ func (s *CampaignSender) WithTelegram(t *TelegramSender, r2 *R2Client) *Campaign
 // reclaim below picks those up once they are older than the stale window, which
 // is the only safe time to conclude no live worker holds them.
 func (c *SupabaseClient) ClaimQueuedRecipients(ctx context.Context, campaignID string, limit int) ([]CampaignMessage, error) {
+	// The RETURNING list must name every column the outer SELECT reads. A
+	// RETURNING expression is named after the function, so
+	// `COALESCE(buyer_id::text,'')` arrives at the CTE as a column called
+	// "coalesce", and an outer reference to buyer_id fails with
+	// `column "buyer_id" does not exist` -- which is what happened here, on the
+	// first statement of every send, so no campaign could ever leave the queue.
 	rows, err := c.pool.Query(ctx, `
 		WITH claimed AS (
 		    UPDATE campaign_messages
-		       SET status = $2, attempts = attempts + 1
+		       SET status = $2, attempts = attempts + 1, claimed_at = now()
 		     WHERE id IN (
-		         SELECT id FROM campaign_messages
-		          WHERE campaign_id = $1 AND status = $3
-		          ORDER BY created_at
+		         SELECT cm.id FROM campaign_messages cm
+		          WHERE cm.campaign_id = $1 AND cm.status = $3
+		            -- Consent is re-checked here, at the last moment before a
+		            -- message goes out, because a STOP can arrive at any point
+		            -- between staging and sending. A recipient whose contact has
+		            -- opted out is never claimed, even if the cancel that should
+		            -- have closed the row lost a race.
+		            AND NOT EXISTS (
+		                SELECT 1 FROM campaigns c
+		                  JOIN buyers b ON b.company_id = c.company_id
+		                               AND b.phone_number = cm.phone_number
+		                 WHERE c.id = cm.campaign_id
+		                   AND b.opt_in = false
+		            )
+		          ORDER BY cm.created_at
 		          LIMIT $4
 		          FOR UPDATE SKIP LOCKED
 		     )
-		    RETURNING id, campaign_id, COALESCE(buyer_id::text,''), phone_number,
-		              status, attempts, created_at, error
+		    RETURNING id, campaign_id, COALESCE(buyer_id::text,'') AS buyer_id,
+		              phone_number, status, attempts, created_at, error
 		)
-		SELECT id, campaign_id, COALESCE(buyer_id::text,''), phone_number, status, attempts, created_at
+		SELECT id, campaign_id, COALESCE(buyer_id,''), phone_number, status, attempts, created_at
 		  FROM claimed
 		 ORDER BY created_at
 	`, campaignID, MsgSending, MsgPending, limit)
@@ -179,6 +209,17 @@ func (c *SupabaseClient) ClaimQueuedRecipients(ctx context.Context, campaignID s
 // claimed: they are neither queued (so never retried) nor sent (so never
 // reported), and the campaign silently under-delivers. The window is deliberately
 // long so a slow in-flight send is never stolen out from under a live worker.
+//
+// The window is measured from claimed_at, the moment a worker took the row, and
+// never from created_at. Keying it on created_at meant any run started more than
+// the window after staging -- a /broadcast resuming a campaign, or the
+// dispatcher adopting one a handler had started -- reclaimed the rows another
+// worker was holding right then, and both senders sent them. The first sender
+// never re-reads the status, so it does not notice the row was taken from it.
+//
+// claimed_at IS NULL only for rows a run claimed before this column existed.
+// Those are treated as claimed when they were staged, which is the old rule, so
+// they are still recovered rather than stranded forever by the fix.
 func (c *SupabaseClient) ReclaimStuckRecipients(ctx context.Context, campaignID string, olderThan time.Duration) (int, error) {
 	if olderThan <= 0 {
 		olderThan = 10 * time.Minute
@@ -188,7 +229,7 @@ func (c *SupabaseClient) ReclaimStuckRecipients(ctx context.Context, campaignID 
 		   SET status = $2, error = 'reclaimed after an interrupted send'
 		 WHERE campaign_id = $1
 		   AND status = $3
-		   AND created_at < now() - $4::interval
+		   AND COALESCE(claimed_at, created_at) < now() - $4::interval
 	`, campaignID, MsgPending, MsgSending, fmt.Sprintf("%d seconds", int(olderThan.Seconds())))
 	if err != nil {
 		return 0, err
@@ -229,17 +270,110 @@ func (c *SupabaseClient) SuppressRecipient(ctx context.Context, campaignID, phon
 	return err
 }
 
+// acquireRun takes the campaign's single dispatch lease and keeps it fresh
+// while the run lasts, returning the function that ends the run.
+//
+// The heartbeat has to be driven by whoever sends, not only by the background
+// dispatcher: a run started from the bot used to hold no lease at all, so it
+// was invisible to the dispatcher, which after fifteen minutes decided the
+// campaign was abandoned and joined in with a second sender.
+func (s *CampaignSender) acquireRun(ctx context.Context, campaignID string) (func(), error) {
+	workerID := newRunWorkerID()
+	ok, err := s.supabase.ClaimCampaignRun(ctx, campaignID, workerID)
+	if err != nil {
+		return nil, fmt.Errorf("claim the dispatch lease: %w", err)
+	}
+	if !ok {
+		return nil, ErrCampaignAlreadyRunning
+	}
+
+	stopped := make(chan struct{})
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(runHeartbeatEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopped:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				// Detached from the run's context: the heartbeat has to be
+				// able to fail on its own, and it is bounded so a hung
+				// connection cannot leak the goroutine past the run.
+				hbCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				if err := s.supabase.HeartbeatCampaign(hbCtx, campaignID, workerID); err != nil {
+					log.Printf("campaign %s: could not refresh the dispatch lease: %v",
+						ShortID(campaignID), err)
+				}
+				cancel()
+			}
+		}
+	}()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stopped)
+			<-finished
+			// Released so the next run is not locked out by a finished one.
+			relCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := s.supabase.ReleaseCampaignRun(relCtx, campaignID, workerID); err != nil {
+				log.Printf("campaign %s: could not release the dispatch lease: %v",
+					ShortID(campaignID), err)
+			}
+		})
+	}, nil
+}
+
+// newRunWorkerID names one send run, so a lease can be traced back to the run
+// holding it and a takeover can tell whose lease it is looking at.
+func newRunWorkerID() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "sender"
+	}
+	if len(host) > 32 {
+		host = host[:32]
+	}
+	var b [4]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return host
+	}
+	return host + "-" + hex.EncodeToString(b[:])
+}
+
 // SendCampaign paced-dispatches a campaign. It is safe to call again after an
 // interruption: only recipients still in 'queued' state are attempted.
 func (s *CampaignSender) SendCampaign(ctx context.Context, campaignID string, bodyFor func(CampaignMessage) string) (*SendOutcome, error) {
 	started := s.cfg.Now()
 	outcome := &SendOutcome{CampaignID: campaignID}
 
+	// One sender per campaign. A second caller is told so rather than being
+	// allowed to run the same recipients again.
+	release, err := s.acquireRun(ctx, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	// A crashed run may have left recipients stranded mid-flight.
 	if n, err := s.supabase.ReclaimStuckRecipients(ctx, campaignID, 0); err != nil {
 		log.Printf("campaign %s: could not reclaim interrupted sends: %v", campaignID, err)
 	} else if n > 0 {
 		log.Printf("campaign %s: reclaimed %d interrupted recipient(s)", campaignID, n)
+	}
+
+	// A STOP that arrived after staging is honoured before anything is
+	// claimed; the claim also refuses opted-out rows, so this only spares the
+	// campaign from looking like it has work left when it does not.
+	if n, err := s.supabase.CloseOptedOutRecipients(ctx, campaignID); err != nil {
+		log.Printf("campaign %s: could not close opted-out recipients: %v", campaignID, err)
+	} else if n > 0 {
+		log.Printf("campaign %s: skipped %d recipient(s) who opted out after staging", campaignID, n)
 	}
 
 	// A bounded batch keeps memory flat and the ledger fresh; the caller can
@@ -320,10 +454,26 @@ func (s *CampaignSender) SendCampaignConcurrent(ctx context.Context, campaignID 
 	started := s.cfg.Now()
 	outcome := &SendOutcome{CampaignID: campaignID}
 
+	// Same single-sender rule as the sequential path.
+	release, err := s.acquireRun(ctx, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	if n, err := s.supabase.ReclaimStuckRecipients(ctx, campaignID, 0); err != nil {
 		log.Printf("campaign %s: could not reclaim interrupted sends: %v", campaignID, err)
 	} else if n > 0 {
 		log.Printf("campaign %s: reclaimed %d interrupted recipient(s)", campaignID, n)
+	}
+
+	// A STOP that arrived after staging is honoured before anything is
+	// claimed; the claim also refuses opted-out rows, so this only spares the
+	// campaign from looking like it has work left when it does not.
+	if n, err := s.supabase.CloseOptedOutRecipients(ctx, campaignID); err != nil {
+		log.Printf("campaign %s: could not close opted-out recipients: %v", campaignID, err)
+	} else if n > 0 {
+		log.Printf("campaign %s: skipped %d recipient(s) who opted out after staging", campaignID, n)
 	}
 
 	recipients, err := s.supabase.ClaimQueuedRecipients(ctx, campaignID, 2000)
@@ -443,6 +593,15 @@ func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID
 
 		lastErr = err
 
+		// A transport failure is not evidence that nothing happened: the
+		// request may have reached the API and been accepted with only the
+		// reply lost. Re-sending is a coin flip that the recipient pays for
+		// twice, so it is closed as unknown below and left for reconciliation
+		// against the API's own message log.
+		if AmbiguousDelivery(err) {
+			break
+		}
+
 		// A 4xx is a malformed request, an invalid number or a bad key: none of
 		// those change on a second attempt, so retrying is pure cost. The old
 		// code retried every error three times, including "invalid phone
@@ -466,15 +625,22 @@ func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID
 	}
 
 	if lastErr != nil {
-		reason := lastErr.Error()
 		if AmbiguousDelivery(lastErr) {
-			// The outcome is genuinely unknown: the request may have been
-			// accepted. Saying so plainly is more useful than claiming a
-			// definite failure, because the ledger reconciles against the API's
-			// own message log and may well find it.
-			reason += " (delivery unknown: the API may have accepted this message)"
+			// Counted with the failures so the campaign is not reported as a
+			// clean success, but recorded as 'unknown' so the ledger keeps the
+			// distinction and nobody re-sends it automatically.
+			if err := s.supabase.MarkSendUnknown(ctx, campaignID, r.PhoneNumber, lastErr.Error()); err != nil {
+				log.Printf("campaign %s: could not record an unknown outcome for %s: %v",
+					campaignID, r.PhoneNumber, err)
+			}
+			if mu != nil {
+				atomicAddInt(mu, &outcome.Failed, 1)
+			} else {
+				outcome.Failed++
+			}
+			return
 		}
-		s.fail(ctx, campaignID, r.PhoneNumber, reason, mu, &outcome.Failed)
+		s.fail(ctx, campaignID, r.PhoneNumber, lastErr.Error(), mu, &outcome.Failed)
 	}
 }
 
@@ -532,7 +698,9 @@ func (s *CampaignSender) finalise(ctx context.Context, campaignID string, outcom
 		status = CampaignPaused
 	case progress.Pending > 0:
 		status = CampaignPaused
-	case progress.Failed > 0:
+	case progress.Failed > 0 || progress.Unknown > 0:
+		// An unknown outcome needs a human to look at it, so the campaign must
+		// not be stamped 'completed' as if every recipient had been reached.
 		status = CampaignPartial
 	}
 	if err := s.supabase.FinaliseCampaign(ctx, campaignID, status); err != nil {

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -308,6 +309,15 @@ func (h *PromoterHandler) runCampaign(c tb.Context, company *services.Company, c
 		outcome, err = sender.SendCampaign(ctx, campaignID, bodyFor)
 	}
 	if err != nil {
+		// A second run over the same campaign would send the same recipients
+		// again, so it is refused rather than retried; the operator is told
+		// which run is already at work.
+		if errors.Is(err, services.ErrCampaignAlreadyRunning) {
+			_ = c.Send(fmt.Sprintf(
+				"⏳ Campaign `%s` is already being dispatched. "+
+					"I'll report here when that run finishes.", services.ShortID(campaignID)))
+			return
+		}
 		_ = h.supabase.SetCampaignStatus(ctx, campaignID, services.CampaignFailed)
 		_ = c.Send("❌ Sending failed: " + err.Error())
 		return

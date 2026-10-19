@@ -274,10 +274,9 @@ func main() {
 				DailyMax:   cfg.DailyMax,
 				MaxRetries: 3,
 			}).WithTelegram(telegramSender, r2)
-			workerID := ShortWorkerID()
-			if err := supabase.HeartbeatCampaign(ctx, campaign.ID, workerID); err != nil {
-				log.Printf("could not record a campaign heartbeat: %v", err)
-			}
+			// The sender takes and refreshes the campaign's dispatch lease
+			// itself, so one owner records the heartbeat for every run,
+			// whether it was started here or from the bot.
 			return sender.SendCampaign(ctx, campaign.ID, bodyFor)
 		})
 	go dispatcher.Start(workerCtx)
@@ -363,17 +362,4 @@ func validateWebhookURL(raw string) error {
 		return fmt.Errorf("host %q contains a scheme; the value looks doubled", parsed.Host)
 	}
 	return nil
-}
-
-// ShortWorkerID names this process for campaign heartbeats, so an operator can
-// tell which instance is driving a run.
-func ShortWorkerID() string {
-	host, err := os.Hostname()
-	if err != nil || host == "" {
-		host = "worker"
-	}
-	if len(host) > 40 {
-		host = host[:40]
-	}
-	return host
 }
