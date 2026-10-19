@@ -347,3 +347,9 @@ func (c *SupabaseClient) importRowsIn(ctx context.Context, tx txRunner, batchID,
 	}
 	return out, rows.Err()
 }
+
+// buyerWriteColumns are the contact fields a staged row may set. They are named
+// here so a test can assert the importer and the schema agree: company_name and
+// tier were written for the life of the project against columns that did not
+// exist, so every contacts import failed at the database.
+var buyerWriteColumns = []string{"name", "company_name", "region", "tags", "tier"}

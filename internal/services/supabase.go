@@ -364,12 +364,30 @@ type Buyer struct {
 	OptIn       bool     `json:"opt_in"`
 }
 
+// buyerColumns is the contact projection, in the order the buyer scan expects.
+//
+// It is a named constant so a test can assert that a reader has not quietly
+// dropped a column again: company_name and tier were written by the importer
+// for the life of the project and read by nothing, so the contact screen and
+// the campaign preview showed contacts with their organisation and tier blank.
+const buyerColumns = `id, company_id, phone_number, name, COALESCE(company_name,''),
+	region, tags, COALESCE(tier,''), opt_in`
+
+// buyerScanDest is the scan side of buyerColumns. They are kept together so a
+// column added to one cannot be forgotten in the other.
+func buyerScanDest(b *Buyer) []any {
+	return []any{
+		&b.ID, &b.CompanyID, &b.Phone, &b.Name, &b.CompanyName,
+		&b.Region, &b.Tags, &b.Tier, &b.OptIn,
+	}
+}
+
 // ListBuyers returns contacts for a company. Unless filters explicitly ask
 // otherwise it excludes opt_in = false, so a contact who opted out can never be
 // reached by a broadcast.
 func (c *SupabaseClient) ListBuyers(ctx context.Context, companyID string, filters map[string]string) ([]Buyer, error) {
 	ctx = c.WithCompany(ctx, companyID)
-	query := `SELECT id, company_id, phone_number, name, region, tags, opt_in FROM buyers WHERE company_id = $1`
+	query := `SELECT ` + buyerColumns + ` FROM buyers WHERE company_id = $1`
 	args := []any{companyID}
 	i := 2
 
@@ -400,7 +418,7 @@ func (c *SupabaseClient) ListBuyers(ctx context.Context, companyID string, filte
 	var buyers []Buyer
 	for rows.Next() {
 		var b Buyer
-		if err := rows.Scan(&b.ID, &b.CompanyID, &b.Phone, &b.Name, &b.Region, &b.Tags, &b.OptIn); err != nil {
+		if err := rows.Scan(buyerScanDest(&b)...); err != nil {
 			return nil, err
 		}
 		buyers = append(buyers, b)
