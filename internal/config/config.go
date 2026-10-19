@@ -14,10 +14,18 @@ type Config struct {
 	RedisURL        string `mapstructure:"REDIS_URL"`
 	TelegramToken   string `mapstructure:"TELEGRAM_BOT_TOKEN"`
 	TelegramWebhook string `mapstructure:"TELEGRAM_WEBHOOK_URL"`
-	HTTPSMSAPIKey   string `mapstructure:"HTTPSMS_API_KEY"`
-	HTTPSMSAPIURL   string `mapstructure:"HTTPSMS_API_URL"`
-	HTTPSMSFrom     string `mapstructure:"HTTPSMS_FROM"`
-	PromoterIDs     string `mapstructure:"PROMOTER_TELEGRAM_IDS"`
+	// TelegramWebhookSecret is registered with Telegram as the webhook's
+	// secret_token and checked on every incoming update.
+	//
+	// Without it nothing authenticates the webhook: Telegram does not sign the
+	// update body, so anyone who knows the URL can POST an update naming an
+	// admin's user id and be treated as that admin. The header is the only
+	// thing standing between the public internet and a full admin session.
+	TelegramWebhookSecret string `mapstructure:"TELEGRAM_WEBHOOK_SECRET"`
+	HTTPSMSAPIKey         string `mapstructure:"HTTPSMS_API_KEY"`
+	HTTPSMSAPIURL         string `mapstructure:"HTTPSMS_API_URL"`
+	HTTPSMSFrom           string `mapstructure:"HTTPSMS_FROM"`
+	PromoterIDs           string `mapstructure:"PROMOTER_TELEGRAM_IDS"`
 	// Outbound SMS pacing. Defaults are applied when unset.
 	QueuePerSecond  int `mapstructure:"SMS_QUEUE_PER_SECOND"`
 	QueuePauseEvery int `mapstructure:"SMS_QUEUE_PAUSE_EVERY"`
@@ -66,6 +74,7 @@ func Load() (*Config, error) {
 		"REDIS_URL",
 		"TELEGRAM_BOT_TOKEN",
 		"TELEGRAM_WEBHOOK_URL",
+		"TELEGRAM_WEBHOOK_SECRET",
 		"HTTPSMS_API_KEY",
 		"HTTPSMS_API_URL",
 		"HTTPSMS_FROM",

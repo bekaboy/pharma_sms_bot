@@ -109,10 +109,24 @@ func main() {
 		log.Fatalf("TELEGRAM_WEBHOOK_URL is not usable and RENDER_EXTERNAL_URL is not set: %v", err)
 	}
 
+	// The webhook secret is what authenticates an incoming update. Telegram
+	// does not sign the body, so without it anyone who knows this URL can post
+	// an update naming an admin's user id and be treated as that admin. It is
+	// optional only so that the code can be deployed before the variable is
+	// set; an unset secret is a hole, not a configuration.
+	if cfg.TelegramWebhookSecret == "" {
+		log.Printf("WARNING: TELEGRAM_WEBHOOK_SECRET is not set — the webhook accepts " +
+			"unauthenticated updates, and anyone who knows the URL can impersonate an admin")
+	}
+
 	// Create bot
 	bot, err := tb.NewBot(tb.Settings{
-		Token:  cfg.TelegramToken,
-		Poller: &tb.Webhook{Listen: listenAddr, Endpoint: &tb.WebhookEndpoint{PublicURL: webhookURL}},
+		Token: cfg.TelegramToken,
+		Poller: &tb.Webhook{
+			Listen:      listenAddr,
+			SecretToken: cfg.TelegramWebhookSecret,
+			Endpoint:    &tb.WebhookEndpoint{PublicURL: webhookURL},
+		},
 	})
 	if err != nil {
 		log.Fatalf("Bot error: %v", err)

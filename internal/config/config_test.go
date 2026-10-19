@@ -101,3 +101,40 @@ func asMissingConfig(err error, target *ErrMissingConfig) bool {
 	}
 	return ok
 }
+
+// Every field must be registered in Load's key list: viper only resolves
+// environment variables for keys it knows about, so an unregistered field stays
+// empty however clearly the platform sets it. A webhook secret that never
+// reached the config would look configured and authenticate nothing.
+func TestLoadReadsTelegramWebhookSecret(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "123456:abc")
+	t.Setenv("TELEGRAM_WEBHOOK_SECRET", "a-webhook-secret-value")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.TelegramWebhookSecret != "a-webhook-secret-value" {
+		t.Fatalf("TELEGRAM_WEBHOOK_SECRET did not reach the config, got %q",
+			cfg.TelegramWebhookSecret)
+	}
+}
+
+// The secret is optional so the binary can be deployed before the variable
+// exists; it must not be added to the required set.
+func TestWebhookSecretIsNotRequired(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "123456:abc")
+	t.Setenv("TELEGRAM_WEBHOOK_SECRET", "")
+
+	if _, err := Load(); err != nil {
+		t.Fatalf("an unset webhook secret must not be fatal: %v", err)
+	}
+}
