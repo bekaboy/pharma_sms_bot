@@ -185,10 +185,26 @@ func (d *Dispatcher) drain(ctx context.Context) {
 					ShortID(campaign.ID))
 				continue
 			}
-			log.Printf("dispatcher: campaign %s failed: %v", ShortID(campaign.ID), err)
-			if err := d.supabase.SetCampaignStatus(ctx, campaign.ID, CampaignFailed); err != nil {
-				log.Printf("dispatcher: could not mark campaign %s failed: %v", ShortID(campaign.ID), err)
+			// A failure here is infrastructure, not a verdict on the campaign.
+			// A dropped connection or a pool timeout used to close the campaign
+			// as 'failed' for good, even though nothing had been sent and every
+			// recipient was still queued. Park it briefly and try again.
+			log.Printf("dispatcher: campaign %s could not be dispatched (retrying in %s): %v",
+				ShortID(campaign.ID), dispatchRetryAfter, err)
+			if derr := d.supabase.DeferCampaign(ctx, campaign.ID, dispatchRetryAfter); derr != nil {
+				log.Printf("dispatcher: could not park campaign %s: %v", ShortID(campaign.ID), derr)
 			}
+			continue
+		}
+		if outcome == nil {
+			log.Printf("dispatcher: campaign %s reported no outcome; leaving it queued", ShortID(campaign.ID))
+			continue
+		}
+		if outcome.Deferred {
+			// It moved outside sending hours between the check above and the
+			// run; the sender parked it with a resume time of its own.
+			log.Printf("dispatcher: campaign %s deferred until %s",
+				ShortID(campaign.ID), outcome.DeferredUntil.Format("15:04 02 Jan"))
 			continue
 		}
 
@@ -271,6 +287,11 @@ func (c *SupabaseClient) ClaimableCampaigns(ctx context.Context, limit int) ([]D
 // Generous enough that a slow run is never stolen from: the sender reclaims
 // individual recipients only after ten minutes, so this must be longer.
 var stalledWorkerAfter = 15 * time.Minute
+
+// dispatchRetryAfter is how long a campaign is parked after a dispatch attempt
+// failed for an infrastructural reason, so a sick database is not hammered on
+// every poll.
+const dispatchRetryAfter = 5 * time.Minute
 
 // ClaimCampaignRun takes the campaign's single dispatch lease for one worker
 // run, reporting whether it was granted.

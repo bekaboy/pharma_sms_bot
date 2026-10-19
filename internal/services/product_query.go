@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -149,6 +150,9 @@ type RecentCampaign struct {
 	Delivered      int
 	Failed         int
 	Pending        int
+	// Unknown counts recipients whose delivery the API never confirmed. They
+	// are shown apart from failures because they need a human decision.
+	Unknown int
 }
 
 // ListRecentCampaigns returns the most recent campaigns across the given
@@ -159,6 +163,53 @@ type RecentCampaign struct {
 // one Telegram handler, which is where the handler would start timing out. The
 // delivery counts come from one grouped subquery rather than a second query per
 // campaign.
+// ResolveCampaign accepts whatever the operator has to hand -- a short id as
+// shown by /campaigns, or a full uuid -- and returns the campaign's id.
+//
+// /campaigns showed no identifier at all, so the one command that reports real
+// delivery outcomes could not be used with anything the operator could see, and
+// passing the short id it now shows would have failed a uuid cast.
+func (c *SupabaseClient) ResolveCampaign(ctx context.Context, ref string) (string, error) {
+	normalized := NormalizeShortID(ref)
+	if len(normalized) == 32 {
+		return strings.TrimSpace(ref), nil
+	}
+	if len(normalized) < 4 {
+		return "", ErrNotFound
+	}
+
+	var id string
+	err := c.pool.QueryRow(ctx, `
+		SELECT id FROM campaigns
+		 WHERE replace(id::text, '-', '') LIKE $1
+		 ORDER BY created_at DESC
+		 LIMIT 1
+	`, normalized+"%").Scan(&id)
+	if errors.Is(err, errNoRowsSentinel) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// CampaignRunState returns a campaign's lifecycle status and, when it is
+// waiting for something, when it resumes.
+func (c *SupabaseClient) CampaignRunState(ctx context.Context, campaignID string) (string, *time.Time, error) {
+	var status string
+	var resumeAt *time.Time
+	err := c.pool.QueryRow(ctx,
+		`SELECT status, resume_after FROM campaigns WHERE id = $1`, campaignID).Scan(&status, &resumeAt)
+	if errors.Is(err, errNoRowsSentinel) {
+		return "", nil, ErrNotFound
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	return status, resumeAt, nil
+}
+
 func (c *SupabaseClient) ListRecentCampaigns(ctx context.Context, companyIDs []string, limit int) ([]RecentCampaign, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 20
@@ -166,13 +217,15 @@ func (c *SupabaseClient) ListRecentCampaigns(ctx context.Context, companyIDs []s
 
 	query := `
 		SELECT c.id, c.company_id, co.name, c.recipient_count, c.status, c.sent_at, c.created_at,
-		       COALESCE(d.delivered, 0), COALESCE(d.failed, 0), COALESCE(d.pending, 0)
+		       COALESCE(d.delivered, 0), COALESCE(d.failed, 0), COALESCE(d.pending, 0),
+		       COALESCE(d.unknown, 0)
 		  FROM campaigns c
 		  JOIN companies co ON co.id = c.company_id
 		  LEFT JOIN LATERAL (
 		       SELECT count(*) FILTER (WHERE status = 'delivered') AS delivered,
 		              count(*) FILTER (WHERE status = 'failed')    AS failed,
-		              count(*) FILTER (WHERE status = 'queued')    AS pending
+		              count(*) FILTER (WHERE status = 'queued')    AS pending,
+		              count(*) FILTER (WHERE status = 'unknown')   AS unknown
 		         FROM campaign_messages cm WHERE cm.campaign_id = c.id
 		  ) d ON true
 		 WHERE 1 = 1`
@@ -195,7 +248,8 @@ func (c *SupabaseClient) ListRecentCampaigns(ctx context.Context, companyIDs []s
 	for rows.Next() {
 		var r RecentCampaign
 		if err := rows.Scan(&r.ID, &r.CompanyID, &r.CompanyName, &r.RecipientCount,
-			&r.Status, &r.SentAt, &r.CreatedAt, &r.Delivered, &r.Failed, &r.Pending); err != nil {
+			&r.Status, &r.SentAt, &r.CreatedAt, &r.Delivered, &r.Failed, &r.Pending,
+			&r.Unknown); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/keyboards"
@@ -54,8 +55,12 @@ func (h *AdminHandler) handleLeadCallback(c tb.Context, data string) error {
 	// note would leave the contact in the next broadcast, which is the opposite
 	// of what the tap meant.
 	if action == services.LeadNotInterested {
-		if err := h.supabase.SetBuyerOptIn(ctx, company.ID, phone, false); err != nil && err != services.ErrNotFound {
+		stopped, err := h.supabase.SetBuyerOptIn(ctx, company.ID, phone, false)
+		if err != nil && err != services.ErrNotFound {
 			return c.Respond(&tb.CallbackResponse{Text: "Could not record", ShowAlert: true})
+		}
+		if stopped > 0 {
+			log.Printf("lead %s: not-interested cancelled %d queued message(s)", phone, stopped)
 		}
 	}
 

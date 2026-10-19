@@ -59,6 +59,16 @@ func (h *AdminHandler) InboundNotifier() func(services.InboundNotification) {
 			sb.WriteString(content)
 		}
 
+		if n.OptedOut {
+			// What the STOP actually did, so the operator is not left wondering
+			// whether a campaign that is already running will keep texting this
+			// person. The queued messages are cancelled at the same moment.
+			if n.Cancelled > 0 {
+				fmt.Fprintf(&sb, "\n\n🛑 *%d queued message(s) cancelled.*", n.Cancelled)
+			}
+			sb.WriteString("\nNo further messages will be sent to this contact.")
+		}
+
 		short := services.ShortID(n.CompanyID)
 		markup := &tb.ReplyMarkup{}
 		inlineRow(markup,

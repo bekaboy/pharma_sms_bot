@@ -248,25 +248,32 @@ func (c *SupabaseClient) FindBuyerByPhone(ctx context.Context, companyID, phone 
 // ignored by the sender, which went on to text someone who had just asked it to
 // stop. Rows already in 'sending' are left alone: the message is gone and the
 // worker records its true outcome.
-func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone string, optIn bool) error {
+//
+// The number of cancelled messages is returned so the operator can be told how
+// much the STOP actually stopped, instead of a vague "opted out" arriving while
+// the campaign they just started is still going out.
+func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone string, optIn bool) (int, error) {
 	tag, err := c.pool.Exec(ctx,
 		`UPDATE buyers SET opt_in = $3 WHERE company_id = $1 AND phone_number = $2`,
 		companyID, phone, optIn)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+		return 0, ErrNotFound
 	}
-	if !optIn {
-		if _, err := c.CancelQueuedForPhone(ctx, companyID, phone); err != nil {
-			// The opt-out itself is recorded; failing to cancel the queue is
-			// still worth surfacing because those rows will now be closed by
-			// the sweep at the start of the next dispatch instead.
-			return fmt.Errorf("record opt-out but cancel queued recipients: %w", err)
-		}
+	if optIn {
+		return 0, nil
 	}
-	return nil
+
+	cancelled, err := c.CancelQueuedForPhone(ctx, companyID, phone)
+	if err != nil {
+		// The opt-out itself is recorded; failing to cancel the queue is still
+		// worth surfacing, because those rows will be closed by the sweep at
+		// the start of the next dispatch instead.
+		return 0, fmt.Errorf("record opt-out but cancel queued recipients: %w", err)
+	}
+	return cancelled, nil
 }
 
 // CancelQueuedForPhone closes every recipient still waiting to be sent for one

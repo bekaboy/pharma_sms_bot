@@ -64,6 +64,8 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/templates", g(h.handleTemplates))
 	h.bot.Handle("/template-file", g(h.handleTemplateCommand))
 	h.bot.Handle("/template", g(h.handleTemplate))
+	h.bot.Handle("/hours", g(h.handleHours))
+	h.bot.Handle("/help", g(h.handleHelp))
 	h.bot.Handle("/staff", g(h.handleStaff))
 	h.bot.Handle("/staff/add", g(h.handleStaffAdd))
 	h.bot.Handle("/staff/remove", g(h.handleStaffRemove))

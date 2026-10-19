@@ -1,0 +1,58 @@
+package handlers
+
+import (
+	"github.com/httpsms/telegram-bot/internal/keyboards"
+	tb "gopkg.in/telebot.v4"
+)
+
+// The command reference the operator can actually find.
+//
+// Every command below is registered, so the list is a description of the bot
+// rather than an aspiration: a help screen that names commands which do not
+// exist is worse than none, because the operator concludes the bot is broken
+// rather than that they misremembered.
+func (h *AdminHandler) handleHelp(c tb.Context) error {
+	return c.Send(helpText, keyboards.RemoveKeyboard(), tb.ModeMarkdown)
+}
+
+// helpText is a package-level constant so a test can hold it to the set of
+// commands that are actually registered.
+const helpText = `📖 *Commands*
+
+*Getting around*
+` + "`/start`" + ` — dashboard (or register with an invite code)
+` + "`/admin`" + ` — back to the dashboard
+` + "`/help`" + ` — this list
+
+*Organisations*
+` + "`/orgs`" + ` — every organisation, searchable
+` + "`/org/setup`" + ` — finish a half-completed setup
+` + "`/companies`" + ` — names and invite codes
+
+*Products*
+` + "`/products`" + ` — the catalogue
+` + "`/product/add`" + ` — add one product
+` + "`/import`" + ` — upload a CSV or XLSX file
+` + "`/products/pending`" + ` — what an organisation submitted
+
+*Campaigns*
+` + "`/compose`" + ` — build one: products, template, preview, recipients
+` + "`/broadcast`" + ` — dispatch the campaign you just staged
+` + "`/campaigns`" + ` — recent results
+` + "`/campaign <id>`" + ` — one campaign's delivery detail
+
+*Sending rules*
+` + "`/hours`" + ` — sending window and weekly cap per organisation
+` + "`/hours <org> 9-21`" + ` — only send between 09:00 and 21:00
+` + "`/hours <org> off`" + ` — clear the window
+` + "`/hours <org> cap 3`" + ` — cap each contact at 3 campaigns a week
+
+*People and system*
+` + "`/staff`" + ` — admins
+` + "`/stats`" + ` — totals across the system
+
+*What the sender guarantees*
+• One dispatch per campaign: a second run is refused, never duplicated
+• A STOP reply cancels that contact's queued messages immediately
+• Nothing is sent outside the organisation's window; it parks and resumes
+• "Unknown" means the API never confirmed acceptance — those are not retried`

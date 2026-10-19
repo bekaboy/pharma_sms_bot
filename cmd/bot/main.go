@@ -252,6 +252,14 @@ func main() {
 	// That is a trap for the media router, where the ordering would decide
 	// whether an uploaded licence or product photo is ever looked at.
 
+	// The command menu, so "/" lists what the bot can do. Nothing set it
+	// before, so the operator had to remember every command from a message
+	// that had long since scrolled away.
+	if err := bot.SetCommands(publicCommands()); err != nil {
+		// Not fatal: the bot works, the menu is cosmetic.
+		log.Printf("could not publish the command menu: %v", err)
+	}
+
 	log.Printf("Bot started, webhook %s -> %s", webhookURL, listenAddr)
 
 	// Graceful shutdown

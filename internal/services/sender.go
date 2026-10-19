@@ -55,13 +55,21 @@ type SenderConfig struct {
 
 // SendOutcome summarises what a worker run achieved.
 type SendOutcome struct {
-	CampaignID   string
-	Sent         int
-	Failed       int
-	Skipped      int
-	BudgetHit    bool
-	StoppedEarly bool
-	Elapsed      time.Duration
+	CampaignID string
+	Sent       int
+	Failed     int
+	Skipped    int
+	BudgetHit  bool
+	// Unknown counts recipients whose delivery could not be confirmed: the
+	// request failed without saying whether it was accepted. They are reported
+	// apart from failures because they need a human decision.
+	Unknown int
+	// Deferred is set when the campaign is outside the organisation's sending
+	// hours. Nothing was claimed, and it resumes at DeferredUntil.
+	Deferred      bool
+	DeferredUntil time.Time
+	StoppedEarly  bool
+	Elapsed       time.Duration
 }
 
 // CampaignSender dispatches a campaign's queued recipients with pacing, a daily
@@ -346,11 +354,45 @@ func newRunWorkerID() string {
 	return host + "-" + hex.EncodeToString(b[:])
 }
 
+// deferForQuietHours parks a campaign that is outside the organisation's
+// sending hours, returning where it resumes.
+//
+// This lives in the sender rather than only in the background dispatcher so
+// that every run obeys it. Quiet hours were enforced only by the dispatcher,
+// which meant a campaign started by pressing a button in the bot -- or a paused
+// one resumed by hand -- went out at whatever hour the operator happened to be
+// holding their phone, texting people at 3am.
+func (s *CampaignSender) deferForQuietHours(ctx context.Context, campaignID string) (bool, time.Time, error) {
+	var companyID string
+	if err := s.supabase.pool.QueryRow(ctx,
+		`SELECT company_id FROM campaigns WHERE id = $1`, campaignID).Scan(&companyID); err != nil {
+		return false, time.Time{}, err
+	}
+	policy, err := s.supabase.LoadSendPolicy(ctx, companyID)
+	if err != nil {
+		return false, time.Time{}, err
+	}
+	return s.supabase.DeferForQuietHours(ctx, policy, campaignID, s.cfg.Now())
+}
+
 // SendCampaign paced-dispatches a campaign. It is safe to call again after an
 // interruption: only recipients still in 'queued' state are attempted.
 func (s *CampaignSender) SendCampaign(ctx context.Context, campaignID string, bodyFor func(CampaignMessage) string) (*SendOutcome, error) {
 	started := s.cfg.Now()
 	outcome := &SendOutcome{CampaignID: campaignID}
+
+	// Outside sending hours there is nothing to do yet; the campaign is parked
+	// with a resume time and reported as deferred rather than as sent.
+	if deferred, resumesAt, err := s.deferForQuietHours(ctx, campaignID); err != nil {
+		log.Printf("campaign %s: could not check quiet hours: %v", ShortID(campaignID), err)
+	} else if deferred {
+		outcome.Deferred = true
+		outcome.DeferredUntil = resumesAt
+		outcome.Elapsed = s.cfg.Now().Sub(started)
+		log.Printf("campaign %s is outside sending hours; deferred until %s",
+			ShortID(campaignID), resumesAt.Format("15:04 02 Jan"))
+		return outcome, nil
+	}
 
 	// One sender per campaign. A second caller is told so rather than being
 	// allowed to run the same recipients again.
@@ -454,7 +496,18 @@ func (s *CampaignSender) SendCampaignConcurrent(ctx context.Context, campaignID 
 	started := s.cfg.Now()
 	outcome := &SendOutcome{CampaignID: campaignID}
 
-	// Same single-sender rule as the sequential path.
+	// Same quiet-hours rule and single-sender rule as the sequential path.
+	if deferred, resumesAt, err := s.deferForQuietHours(ctx, campaignID); err != nil {
+		log.Printf("campaign %s: could not check quiet hours: %v", ShortID(campaignID), err)
+	} else if deferred {
+		outcome.Deferred = true
+		outcome.DeferredUntil = resumesAt
+		outcome.Elapsed = s.cfg.Now().Sub(started)
+		log.Printf("campaign %s is outside sending hours; deferred until %s",
+			ShortID(campaignID), resumesAt.Format("15:04 02 Jan"))
+		return outcome, nil
+	}
+
 	release, err := s.acquireRun(ctx, campaignID)
 	if err != nil {
 		return nil, err
@@ -626,17 +679,18 @@ func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID
 
 	if lastErr != nil {
 		if AmbiguousDelivery(lastErr) {
-			// Counted with the failures so the campaign is not reported as a
-			// clean success, but recorded as 'unknown' so the ledger keeps the
-			// distinction and nobody re-sends it automatically.
+			// Recorded as 'unknown', and counted separately from failures, so
+			// the report can say plainly that delivery was not confirmed
+			// instead of implying either success or failure. The campaign
+			// itself is still closed as partial, never as a clean success.
 			if err := s.supabase.MarkSendUnknown(ctx, campaignID, r.PhoneNumber, lastErr.Error()); err != nil {
 				log.Printf("campaign %s: could not record an unknown outcome for %s: %v",
 					campaignID, r.PhoneNumber, err)
 			}
 			if mu != nil {
-				atomicAddInt(mu, &outcome.Failed, 1)
+				atomicAddInt(mu, &outcome.Unknown, 1)
 			} else {
-				outcome.Failed++
+				outcome.Unknown++
 			}
 			return
 		}
@@ -679,7 +733,7 @@ func (s *CampaignSender) report(ctx context.Context, campaignID string, outcome 
 	if s.cfg.ProgressFunc == nil {
 		return
 	}
-	if (outcome.Sent+outcome.Failed)%25 != 0 {
+	if (outcome.Sent+outcome.Failed+outcome.Unknown)%25 != 0 {
 		return
 	}
 	s.cfg.ProgressFunc(outcome.Sent, total, outcome.Failed)

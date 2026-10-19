@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
@@ -30,22 +31,33 @@ type ImportResult struct {
 // the whole batch: a single malformed row should not cost the operator the other
 // four hundred. The count is returned so it can be reported honestly.
 func (c *SupabaseClient) CommitImport(ctx context.Context, batchID string, byAdmin int64) (*ImportResult, error) {
-	batch, err := c.ImportBatchByID(ctx, batchID)
-	if err != nil {
-		return nil, err
-	}
-	if batch.Status != "staged" {
-		return nil, ErrImportNotStaged
-	}
-	if batch.CompanyID == nil {
-		return nil, fmt.Errorf("that import is not attached to an organisation")
-	}
-
 	tx, err := c.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin commit: %w", err)
 	}
 	defer tx.Rollback(ctx)
+
+	// The status is read inside the transaction, with the row locked, because
+	// checking it outside left a window in which two commits of the same batch
+	// both saw 'staged' and both applied every row: a second copy of each
+	// product, and each contact applied twice.
+	var companyID *string
+	var kind, status string
+	err = tx.QueryRow(ctx, `
+		SELECT company_id, kind, status FROM import_batches WHERE id = $1 FOR UPDATE
+	`, batchID).Scan(&companyID, &kind, &status)
+	if errors.Is(err, errNoRowsSentinel) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read import batch: %w", err)
+	}
+	if status != "staged" {
+		return nil, ErrImportNotStaged
+	}
+	if companyID == nil {
+		return nil, fmt.Errorf("that import is not attached to an organisation")
+	}
 
 	rows, err := c.importRowsIn(ctx, tx, batchID, "", 0, 0)
 	if err != nil {
@@ -67,13 +79,13 @@ func (c *SupabaseClient) CommitImport(ctx context.Context, batchID string, byAdm
 		}
 
 		var applyErr error
-		switch batch.Kind {
+		switch kind {
 		case ImportProducts:
-			applyErr = applyProductRow(ctx, tx, *batch.CompanyID, row)
+			applyErr = applyProductRow(ctx, tx, *companyID, row)
 		case ImportContacts:
-			applyErr = applyContactRow(ctx, tx, *batch.CompanyID, row)
+			applyErr = applyContactRow(ctx, tx, *companyID, row)
 		default:
-			applyErr = fmt.Errorf("unknown import kind %q", batch.Kind)
+			applyErr = fmt.Errorf("unknown import kind %q", kind)
 		}
 
 		if applyErr != nil {
@@ -103,7 +115,7 @@ func (c *SupabaseClient) CommitImport(ctx context.Context, batchID string, byAdm
 	}
 
 	c.audit(ctx, byAdmin, "import.commit", "import_batches", batchID, map[string]any{
-		"kind": batch.Kind, "added": result.Added, "updated": result.Updated,
+		"kind": kind, "added": result.Added, "updated": result.Updated,
 		"unchanged": result.Unchanged, "skipped": result.Skipped,
 	})
 	return result, nil

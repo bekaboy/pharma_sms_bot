@@ -318,8 +318,25 @@ func (h *PromoterHandler) runCampaign(c tb.Context, company *services.Company, c
 					"I'll report here when that run finishes.", services.ShortID(campaignID)))
 			return
 		}
-		_ = h.supabase.SetCampaignStatus(ctx, campaignID, services.CampaignFailed)
-		_ = c.Send("❌ Sending failed: " + err.Error())
+		// A dispatch failure is infrastructure, not a verdict: the recipients
+		// are still queued, so the campaign is parked for a retry rather than
+		// closed as failed with the work still waiting.
+		_ = h.supabase.SetCampaignStatus(ctx, campaignID, services.CampaignPaused)
+		_ = c.Send("❌ Sending failed: " + err.Error() +
+			"\n\nNothing was lost — the recipients are still queued. " +
+			"Try again, or leave it to the dispatcher, which retries automatically.")
+		return
+	}
+
+	if outcome.Deferred {
+		// Quiet hours are a promise to the recipients, and the operator is told
+		// when the campaign will actually go out rather than left to wonder.
+		_ = c.Send(fmt.Sprintf(
+			"🌙 *Campaign `%s` is outside your sending hours.*\n\n"+
+				"Nothing was sent. It resumes around *%s*.\n\n"+
+				"Change the window with /hours, or send again when it opens.",
+			services.ShortID(campaignID),
+			outcome.DeferredUntil.Format("15:04 on 02 Jan")))
 		return
 	}
 
@@ -333,9 +350,22 @@ func (h *PromoterHandler) runCampaign(c tb.Context, company *services.Company, c
 		log.Printf("campaign %s: progress read failed: %v", campaignID, err)
 	}
 
-	msg := fmt.Sprintf("✅ *Campaign finished* — %s\n\nSent: *%d*\nFailed: *%d*\nElapsed: %s\n\n%s",
-		company.Name, outcome.Sent, outcome.Failed,
-		outcome.Elapsed.Round(time.Second), progress.FormatProgress())
+	ledger := "the ledger could not be read"
+	if progress != nil {
+		ledger = progress.FormatProgress()
+	}
+	msg := fmt.Sprintf("✅ *Campaign finished* — %s\n\nSent: *%d*\nFailed: *%d*\nUnconfirmed: *%d*\nElapsed: %s\n\n%s",
+		company.Name, outcome.Sent, outcome.Failed, outcome.Unknown,
+		outcome.Elapsed.Round(time.Second), ledger)
+
+	if outcome.Unknown > 0 {
+		// Unconfirmed deliveries are the one outcome an operator has to act
+		// on, so they are spelled out rather than left inside a count.
+		msg += fmt.Sprintf("\n\n❓ *%d* message(s) could not be confirmed. "+
+			"The API did not say whether it accepted them, so they were *not* retried. "+
+			"Check the httpSMS message log before sending to those numbers again.",
+			outcome.Unknown)
+	}
 
 	if outcome.BudgetHit {
 		msg += fmt.Sprintf("\n\n⏸ Paused at the daily budget (%s). It resumes when the allowance resets.",
@@ -491,9 +521,15 @@ func (h *PromoterHandler) handleCampaigns(c tb.Context) error {
 		if camp.SentAt != nil {
 			when = camp.SentAt.Format("02 Jan 15:04")
 		}
-		fmt.Fprintf(&sb, "*%s* — %s\n   %d recipients · %d delivered · %d failed · %d pending · %s\n\n",
-			camp.CompanyName, camp.Status, camp.RecipientCount,
-			camp.Delivered, camp.Failed, camp.Pending, when)
+		// The short id is what /campaign takes, so it has to be on screen; the
+		// command used to be unusable with anything the operator could see.
+		line := fmt.Sprintf("*%s* — %s (`%s`)\n   %d recipients · %d delivered · %d failed · %d pending",
+			camp.CompanyName, camp.Status, services.ShortID(camp.ID), camp.RecipientCount,
+			camp.Delivered, camp.Failed, camp.Pending)
+		if camp.Unknown > 0 {
+			line += fmt.Sprintf(" · %d unknown", camp.Unknown)
+		}
+		fmt.Fprintf(&sb, "%s · %s\n   /campaign %s\n\n", line, when, services.ShortID(camp.ID))
 	}
 
 	return SendChunked(c, sb.String(), keyboards.PromoterMenu())
@@ -647,11 +683,17 @@ func (h *PromoterHandler) handleHelp(c tb.Context) error {
 func (h *PromoterHandler) handleCampaignStatus(c tb.Context) error {
 	a := args(c)
 	if len(a) == 0 {
-		return c.Send("Usage: /campaign <id>")
+		return c.Send("Usage: /campaign <id> — the short id shown by /campaigns")
 	}
 
 	ctx := context.Background()
-	campaignID := strings.TrimSpace(a[0])
+
+	// The operator types the short id they were shown; the ledger needs the
+	// uuid behind it.
+	campaignID, err := h.supabase.ResolveCampaign(ctx, a[0])
+	if err != nil {
+		return c.Send(fmt.Sprintf("❓ No campaign matches `%s`. /campaigns lists them.", a[0]))
+	}
 
 	changed, err := h.supabase.ReconcileCampaignDelivery(ctx, campaignID)
 	if err != nil {
@@ -663,8 +705,29 @@ func (h *PromoterHandler) handleCampaignStatus(c tb.Context) error {
 		return c.Send("Could not load progress: " + err.Error())
 	}
 
-	return c.Send(fmt.Sprintf("📊 Campaign %s\n\n%s\n\n%d status update(s) reconciled.",
-		campaignID, progress.FormatProgress(), changed))
+	status, resumeAt, err := h.supabase.CampaignRunState(ctx, campaignID)
+	if err != nil {
+		status = "unknown"
+	}
+
+	msg := fmt.Sprintf("📊 *Campaign `%s`* — %s\n\n%s\n\n%d status update(s) reconciled.",
+		services.ShortID(campaignID), status, progress.FormatProgress(), changed)
+
+	if resumeAt != nil && resumeAt.After(time.Now()) {
+		// A paused campaign with no explanation looks stuck. This says which
+		// pause it is: quiet hours or the daily budget.
+		msg += fmt.Sprintf("\n\n⏸ Waiting to resume at *%s*.", resumeAt.Format("15:04 on 02 Jan"))
+	}
+	if progress.Unknown > 0 {
+		msg += fmt.Sprintf("\n\n❓ *%d* message(s) were never confirmed by the API and "+
+			"were not retried. Check the httpSMS log before contacting those numbers again.",
+			progress.Unknown)
+	}
+	if progress.Pending > 0 && (resumeAt == nil || !resumeAt.After(time.Now())) {
+		msg += "\n\n▶️ Recipients are still queued; `/broadcast` sends them now."
+	}
+
+	return c.Send(msg, tb.ModeMarkdown)
 }
 
 // ===================== helpers =====================

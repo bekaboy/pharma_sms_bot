@@ -187,12 +187,20 @@ func (c *SupabaseClient) FinaliseCampaign(ctx context.Context, campaignID, statu
 }
 
 // FormatProgress renders a one-line human summary of campaign progress.
+//
+// Unknown outcomes get their own field rather than being folded into failures:
+// "the API may or may not have accepted this message" is a call the operator
+// has to make, and hiding it inside a failed count would not tell them to.
 func (p *CampaignProgress) FormatProgress() string {
 	if p.Total == 0 {
 		return "no recipients queued"
 	}
-	return fmt.Sprintf("%d/%d delivered · %d sent · %d failed · %d pending",
+	line := fmt.Sprintf("%d/%d delivered · %d sent · %d failed · %d pending",
 		p.Delivered, p.Total, p.Sent, p.Failed, p.Pending)
+	if p.Unknown > 0 {
+		line += fmt.Sprintf(" · %d unknown", p.Unknown)
+	}
+	return line
 }
 
 // CampaignQueued marks a campaign whose recipients are staged but not yet

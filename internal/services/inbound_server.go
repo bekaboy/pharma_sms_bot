@@ -36,6 +36,9 @@ type InboundNotification struct {
 	Content     string
 	Keyword     Keyword
 	OptedOut    bool
+	// Cancelled is how many queued messages the opt-out stopped, so the report
+	// can say what actually changed.
+	Cancelled int
 }
 
 // InboundHandler is what the server calls for a verified reply.
@@ -182,13 +185,16 @@ func (s *InboundServer) ProcessInbound(ctx context.Context, payload *MessagePhon
 	// Consent withdrawal is applied before anything else, and reported even if
 	// the notification fails: honouring a STOP is not optional.
 	optedOut := false
+	cancelled := 0
 	if keyword.Code == "stop" {
-		if err := s.supabase.SetBuyerOptIn(ctx, company.ID, payload.Contact, false); err != nil {
+		stopped, err := s.supabase.SetBuyerOptIn(ctx, company.ID, payload.Contact, false)
+		if err != nil {
 			if !errors.Is(err, ErrNotFound) {
 				return err
 			}
 		} else {
 			optedOut = true
+			cancelled = stopped
 		}
 	}
 
@@ -205,6 +211,7 @@ func (s *InboundServer) ProcessInbound(ctx context.Context, payload *MessagePhon
 			Content:     payload.Content,
 			Keyword:     keyword,
 			OptedOut:    optedOut,
+			Cancelled:   cancelled,
 		})
 	}
 

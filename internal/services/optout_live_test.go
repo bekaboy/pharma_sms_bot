@@ -88,8 +88,12 @@ func TestOptOutCancelsQueuedRecipients(t *testing.T) {
 		t.Fatalf("stage in-flight recipient: %v", err)
 	}
 
-	if err := c.SetBuyerOptIn(ctx, companyID, phone, false); err != nil {
+	stopped, err := c.SetBuyerOptIn(ctx, companyID, phone, false)
+	if err != nil {
 		t.Fatalf("withdraw consent: %v", err)
+	}
+	if stopped != 1 {
+		t.Errorf("the STOP reported %d cancelled messages, want the 1 queued one", stopped)
 	}
 
 	if status, reason := state(); status != MsgFailed || reason == "" {
@@ -140,8 +144,10 @@ func TestOptOutCancelsQueuedRecipients(t *testing.T) {
 
 	// Opting someone back in cancels nothing.
 	stage(MsgPending)
-	if err := c.SetBuyerOptIn(ctx, companyID, phone, true); err != nil {
+	if restored, err := c.SetBuyerOptIn(ctx, companyID, phone, true); err != nil {
 		t.Fatalf("restore consent: %v", err)
+	} else if restored != 0 {
+		t.Errorf("restoring consent reported %d cancelled messages; only withdrawal may cancel", restored)
 	}
 	if status, _ := state(); status != MsgPending {
 		t.Errorf("recording consent cancelled a queued recipient (status %q); "+
