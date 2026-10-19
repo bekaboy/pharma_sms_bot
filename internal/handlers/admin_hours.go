@@ -144,8 +144,20 @@ func (h *AdminHandler) describeHours(company *services.Company, policy *services
 	return strings.Join(lines, "\n")
 }
 
+// windowLabel describes the policy the way the sender enforces it.
+//
+// WithinQuietHours treats an end that is not after the start as "no window", so
+// 0-24 (the value migration 012 put on every existing organisation) and 21-9
+// both mean nothing is held back. Printing "00:00-24:00" for the first would be
+// technically true and read as a window the operator does not have.
 func windowLabel(policy *services.SendPolicy) string {
-	if policy.QuietStart == 0 && policy.QuietEnd == 0 {
+	if policy.QuietEnd <= policy.QuietStart {
+		return "no quiet hours"
+	}
+	if policy.QuietStart == 0 && policy.QuietEnd >= 24 {
+		// Every hour is inside the window, so nothing is held back. Saying so
+		// is clearer than "00:00-24:00", which reads like a window the
+		// operator has to work around.
 		return "no quiet hours"
 	}
 	return fmt.Sprintf("%02d:00–%02d:00", policy.QuietStart, policy.QuietEnd)
@@ -159,9 +171,16 @@ func capLabel(policy *services.SendPolicy) string {
 }
 
 // parseWindow reads "9-21", "09:00-21:00" or "9 21" as opening and closing hours.
+//
+// The separator is required rather than inferred: accepting "-5-9" as 5-9 would
+// silently set a window the operator never asked for, starting four hours before
+// they meant.
 func parseWindow(s string) (int, int, bool) {
-	parts := strings.FieldsFunc(strings.ToLower(strings.TrimSpace(s)),
-		func(r rune) bool { return r == '-' || r == ' ' || r == ',' })
+	s = strings.ToLower(strings.TrimSpace(s))
+	if !strings.ContainsRune(s, '-') {
+		s = strings.ReplaceAll(s, " ", "-")
+	}
+	parts := strings.Split(s, "-")
 	if len(parts) != 2 {
 		return 0, 0, false
 	}
