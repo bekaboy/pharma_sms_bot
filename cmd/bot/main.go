@@ -261,7 +261,8 @@ func main() {
 	adminHandler.WithBuyerHandler(buyerHandler)
 	// The importer flow reuses the admin product builder, and the builder needs
 	// the importer view to return to. Both sides are wired before any update.
-	importerHandler := handlers.NewImporterHandler(bot, supabase, adminHandler)
+	importerHandler := handlers.NewImporterHandler(bot, supabase, adminHandler).
+		WithEnabled(cfg.ImporterSelfServiceEnabled)
 	adminHandler.WithImporterHandler(importerHandler)
 	// The cross-organisation composer dispatches through the same sender as the
 	// legacy /compose flow, so pacing and channel routing cannot diverge.

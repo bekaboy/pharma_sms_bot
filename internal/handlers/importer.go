@@ -20,10 +20,23 @@ type ImporterHandler struct {
 	bot      *tb.Bot
 	supabase *services.SupabaseClient
 	admin    *AdminHandler
+	// enabled gates the self-service surface. Importer management through the
+	// admin screens keeps working when it is off.
+	enabled bool
 }
 
 func NewImporterHandler(bot *tb.Bot, supabase *services.SupabaseClient, admin *AdminHandler) *ImporterHandler {
-	return &ImporterHandler{bot: bot, supabase: supabase, admin: admin}
+	return &ImporterHandler{bot: bot, supabase: supabase, admin: admin, enabled: true}
+}
+
+// WithEnabled turns the importer's own menu on or off.
+func (h *ImporterHandler) WithEnabled(enabled bool) *ImporterHandler {
+	h.enabled = enabled
+	return h
+}
+
+func (h *ImporterHandler) disabled(c tb.Context) error {
+	return c.Send("Importer self-service is turned off on this deployment. Contact the operator to change a product.")
 }
 
 // HandleInviteStart consumes an i_<token> deep link and binds the chat.
@@ -46,6 +59,9 @@ func (h *ImporterHandler) HandleInviteStart(c tb.Context, token string) error {
 // StartAddProduct sends a bound importer into the shared product builder. The
 // legacy seven-step medicine flow is left for unbound owners only.
 func (h *ImporterHandler) StartAddProduct(c tb.Context) error {
+	if !h.enabled {
+		return h.disabled(c)
+	}
 	profile, err := h.supabase.FindImporterForChat(context.Background(), c.Sender().ID)
 	if err != nil || profile == nil {
 		return c.Send("This account is not linked to an importer. Ask the operator for an invite link.")
@@ -88,6 +104,9 @@ func (h *ImporterHandler) renderMenu(c tb.Context, profile *services.CompanyProf
 // HandleCallback routes the own: namespace. Every action resolves the company
 // from the chat first.
 func (h *ImporterHandler) HandleCallback(c tb.Context, data string) error {
+	if !h.enabled {
+		return c.Respond(&tb.CallbackResponse{Text: "Importer self-service is off", ShowAlert: true})
+	}
 	profile, err := h.supabase.FindImporterForChat(context.Background(), c.Sender().ID)
 	if err != nil || profile == nil {
 		return c.Respond(&tb.CallbackResponse{Text: "This account is not linked to an importer", ShowAlert: true})

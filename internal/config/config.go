@@ -63,6 +63,9 @@ type Config struct {
 	// ImporterNudgeDays is how stale an importer's catalogue may get before a
 	// nudge is sent. The default is 30; an explicit 0 disables nudges.
 	ImporterNudgeDays int `mapstructure:"IMPORTER_NUDGE_DAYS"`
+	// ImporterSelfServiceEnabled gates the importer's own menu. Admin-side
+	// product management is unaffected.
+	ImporterSelfServiceEnabled bool `mapstructure:"IMPORTER_SELF_SERVICE_ENABLED"`
 	// EventsQueueUserID is the httpSMS api user the bot authenticates as.
 	EventsQueueUserID string `mapstructure:"EVENTS_QUEUE_USER_ID"`
 	R2AccountID       string `mapstructure:"R2_ACCOUNT_ID"`
@@ -125,6 +128,7 @@ func Load() (*Config, error) {
 		"SENDER_ORG_ID",
 		"ADMIN_DIGEST_ENABLED",
 		"IMPORTER_NUDGE_DAYS",
+		"IMPORTER_SELF_SERVICE_ENABLED",
 		"PORT_BOT",
 		"PORT_WEB",
 		"HOST_BOT",
@@ -162,6 +166,7 @@ func Load() (*Config, error) {
 	v.SetDefault("SENDER_ORG_ID", "")
 	v.SetDefault("ADMIN_DIGEST_ENABLED", false)
 	v.SetDefault("IMPORTER_NUDGE_DAYS", 30)
+	v.SetDefault("IMPORTER_SELF_SERVICE_ENABLED", true)
 
 	if err := v.ReadInConfig(); err != nil {
 		// A missing or unreadable .env is not fatal on its own: AutomaticEnv
