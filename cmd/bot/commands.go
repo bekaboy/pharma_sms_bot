@@ -14,6 +14,7 @@ func publicCommands() []tb.Command {
 		{Text: "admin", Description: "Admin dashboard"},
 		{Text: "compose", Description: "Build a campaign"},
 		{Text: "broadcast", Description: "Dispatch the staged campaign"},
+		{Text: "channel", Description: "Post offers to the channel"},
 		{Text: "campaigns", Description: "Recent campaign results"},
 		{Text: "campaign", Description: "One campaign's delivery detail"},
 		{Text: "import", Description: "Upload a contacts or product file"},

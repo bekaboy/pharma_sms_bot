@@ -43,6 +43,7 @@ const helpText = `📖 *Commands*
 ` + "`/broadcast`" + ` — dispatch the campaign you just staged
 ` + "`/campaigns`" + ` — recent results
 ` + "`/campaign <id>`" + ` — one campaign's delivery detail
+` + "`/channel`" + ` — post approved importer products to the channel
 
 *Sending rules*
 ` + "`/hours`" + ` — sending window and weekly cap per organisation
