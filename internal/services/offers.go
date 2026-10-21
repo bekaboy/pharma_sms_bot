@@ -181,7 +181,7 @@ func (c *SupabaseClient) SenderCompanyID(ctx context.Context) (string, error) {
 // side belongs to the operator (empty type on fresh installs) or a distributor.
 func ValidSenderOrgType(orgType string) bool {
 	switch orgType {
-	case "", "distributor":
+	case "", OrgTypeDistributor:
 		return true
 	default:
 		return false

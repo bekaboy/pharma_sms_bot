@@ -83,19 +83,22 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 const (
 	OrgTypeWholesale = "wholesale"
 	OrgTypeImport    = "import"
+	// OrgTypeDistributor is the operator's own organisation: it sends campaigns
+	// and supplies the catalogue its importers promote.
+	OrgTypeDistributor = "distributor"
 )
 
 // OrgTypeOptions lists the organisation kinds offered by the wizard and the
 // profile editor, excluding the empty value, which means "not recorded".
 func OrgTypeOptions() []string {
-	return []string{OrgTypeWholesale, OrgTypeImport}
+	return []string{OrgTypeWholesale, OrgTypeDistributor, OrgTypeImport}
 }
 
 // ValidOrgType reports whether v is an offered organisation kind. The empty
 // value is accepted so a field can be cleared while editing.
 func ValidOrgType(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "", OrgTypeWholesale, OrgTypeImport:
+	case "", OrgTypeWholesale, OrgTypeDistributor, OrgTypeImport:
 		return true
 	}
 	return false
@@ -106,6 +109,8 @@ func OrgTypeLabel(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case OrgTypeWholesale:
 		return "Wholesale"
+	case OrgTypeDistributor:
+		return "Distributor"
 	case OrgTypeImport:
 		return "Import"
 	default:
