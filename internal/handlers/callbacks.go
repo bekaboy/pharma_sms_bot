@@ -110,6 +110,8 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleChannelCallback}, true
 	case strings.HasPrefix(data, "promo:"):
 		return callbackRoute{admin: true, handler: h.admin.handlePromoCallback}, true
+	case strings.HasPrefix(data, "rep:"):
+		return callbackRoute{admin: true, handler: h.admin.handleReportCallback}, true
 	case strings.HasPrefix(data, "orgi:"):
 		return callbackRoute{admin: true, handler: h.admin.handleOrgInviteCallback}, true
 	case strings.HasPrefix(data, "appr:"), strings.HasPrefix(data, "rej:"):

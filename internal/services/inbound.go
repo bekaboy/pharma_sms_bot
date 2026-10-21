@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -158,15 +159,21 @@ func (c *SupabaseClient) RecordCustomerEvent(ctx context.Context, e CustomerEven
 	if metadata == nil {
 		metadata = map[string]any{}
 	}
+	// pgx cannot encode map[string]any into jsonb directly; the same mistake
+	// made every detailed audit row disappear. Encode explicitly.
+	encoded, err := json.Marshal(metadata)
+	if err != nil {
+		return 0, fmt.Errorf("encode customer event metadata: %w", err)
+	}
 
 	var id int64
-	err := c.pool.QueryRow(ctx, `
+	err = c.pool.QueryRow(ctx, `
 		INSERT INTO customer_events
 		  (company_id, buyer_id, phone, event_type, body, campaign_id, provider_message_id, metadata)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id
 	`, e.CompanyID, e.BuyerID, e.Phone, e.EventType, e.Body,
-		e.CampaignID, e.ProviderMessageID, metadata).Scan(&id)
+		e.CampaignID, e.ProviderMessageID, string(encoded)).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("record customer event: %w", err)
 	}

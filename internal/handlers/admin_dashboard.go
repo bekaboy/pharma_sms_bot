@@ -28,6 +28,8 @@ const (
 	dashPending  = "dash:pending"
 	dashProducts = "dash:products"
 	dashChannel  = "dash:channel"
+	dashReport   = "dash:report"
+	dashLeads    = "dash:leads"
 
 	cbAdminCancel = "admcancel"
 )
@@ -158,6 +160,13 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.handleChannelCommand(c)
+	case dashReport:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderReports(c)
+	case dashLeads:
+		return h.handleDashboardLeads(c)
 
 	case dashPending:
 		if err := respond(); err != nil {
@@ -260,6 +269,10 @@ func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 		tb.Btn{Text: "🚀 New promotion", Data: "promo:start"},
 		tb.Btn{Text: "📣 Channel", Data: dashChannel},
 		tb.Btn{Text: "👥 Staff", Data: dashStaff},
+	)
+	inlineRow(m,
+		tb.Btn{Text: "📊 Reports", Data: dashReport},
+		tb.Btn{Text: "👥 Leads", Data: dashLeads},
 	)
 	return m
 }

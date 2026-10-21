@@ -114,6 +114,9 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/staff/role", g(h.handleStaffRole))
 	h.bot.Handle("/channel", g(h.handleChannelCommand))
 	h.bot.Handle("/promo", g(h.handlePromoCommand))
+	h.bot.Handle("/report", g(h.handleReportCommand))
+	h.bot.Handle("/leads", g(h.handleLeads))
+	h.bot.Handle("/digest", g(h.handleDigestCommand))
 }
 
 // args returns the words after the command, e.g. /org approve CODE -> ["approve","CODE"]

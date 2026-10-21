@@ -56,7 +56,10 @@ type Config struct {
 	// Empty falls back to the oldest active organisation, which is the single
 	// operator-owned organisation on a fresh install.
 	SenderOrgID string `mapstructure:"SENDER_ORG_ID"`
-	AdminIDs    string `mapstructure:"ADMIN_TELEGRAM_IDS"`
+	// AdminDigestEnabled turns on the in-process daily summary. It is off by
+	// default so an unconfigured deployment never messages the operator.
+	AdminDigestEnabled bool   `mapstructure:"ADMIN_DIGEST_ENABLED"`
+	AdminIDs           string `mapstructure:"ADMIN_TELEGRAM_IDS"`
 	// EventsQueueUserID is the httpSMS api user the bot authenticates as.
 	EventsQueueUserID string `mapstructure:"EVENTS_QUEUE_USER_ID"`
 	R2AccountID       string `mapstructure:"R2_ACCOUNT_ID"`

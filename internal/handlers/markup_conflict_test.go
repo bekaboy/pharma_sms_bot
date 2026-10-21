@@ -114,9 +114,9 @@ func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming, pending boo
 	// Four rows, or five while the approval queue is non-empty. ReplyMarkup.Inline
 	// assigns rather than appends, so building the grid with a call per row left
 	// only the last one, which read as missing buttons rather than as a bug.
-	wantRows := 4
+	wantRows := 5
 	if pending {
-		wantRows = 5
+		wantRows = 6
 	}
 	if got := len(markup.InlineKeyboard); got != wantRows {
 		t.Errorf("dashboard has %d button rows, want %d", got, wantRows)
@@ -129,6 +129,7 @@ func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming, pending boo
 		dashOrgs:   false, dashImport: false, dashCampaign: false,
 		dashStaff: false, dashLicences: false, dashTemplate: false,
 		dashChannel: false, "promo:start": false,
+		dashReport: false, dashLeads: false,
 	}
 	if resuming {
 		want[dashResume] = false
