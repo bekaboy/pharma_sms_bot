@@ -79,6 +79,8 @@ func TestNoCatalogueSelectDropsPharmaceuticalColumns(t *testing.T) {
 			"a message needs the picture, not the catalogue detail",
 		"product_crud.go": "reads an id only, to test whether a product already exists " +
 			"under a normalised name",
+		"promotions.go": "the transition selects id and name only; it notifies about " +
+			"a request and never renders catalogue detail",
 	}
 
 	// Every allowlist entry must be justified, so a stale one is visible.

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -427,10 +428,20 @@ func (c *SupabaseClient) audit(ctx context.Context, actor int64, action, table, 
 	if actor == 0 {
 		return
 	}
+	var payload any
+	if details != nil {
+		// pgx does not encode map[string]any into jsonb by itself. Passing the
+		// map straight through made every detailed audit insert fail silently,
+		// leaving only the detail-free rows behind.
+		encoded, err := json.Marshal(details)
+		if err == nil {
+			payload = string(encoded)
+		}
+	}
 	_, _ = c.pool.Exec(ctx, `
 		INSERT INTO audit_log (staff_telegram_id, action, target_table, target_id, details)
 		VALUES ($1, $2, $3, $4, $5)
-	`, actor, action, table, id, details)
+	`, actor, action, table, id, payload)
 }
 
 // GetCompanyForChat returns an organisation bound to a chat along with its

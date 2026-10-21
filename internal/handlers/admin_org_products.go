@@ -38,6 +38,17 @@ func (h *AdminHandler) showOrgProductsMenu(c tb.Context, comp *services.Company)
 		tb.Btn{Text: "📥 Import file", Data: "orgp:" + short + ":import"},
 		tb.Btn{Text: "📄 Template", Data: "tpl:products:csv"},
 	)
+	drafts, rejected := 0, 0
+	if profile.OrgType == services.OrgTypeImport {
+		drafts, _ = h.supabase.SubmissionCount(ctx, profile.ID, services.PromotionDraft)
+		rejected, _ = h.supabase.SubmissionCount(ctx, profile.ID, services.PromotionRejected)
+	}
+	if drafts+rejected > 0 {
+		inlineRow(markup, tb.Btn{
+			Text: fmt.Sprintf("📨 Request approval (%d)", drafts+rejected),
+			Data: "orgp:" + short + ":request",
+		})
+	}
 	inlineRow(markup,
 		tb.Btn{Text: "↩ Back", Data: "org:" + short + ":view"},
 		homeButton(),
@@ -222,6 +233,12 @@ func (h *AdminHandler) showProductEditMenu(c tb.Context, product *services.Medic
 			Data: "prde:" + short + ":" + f.key,
 		})
 	}
+	if product.PromotionStatus == services.PromotionDraft || product.PromotionStatus == services.PromotionRejected {
+		if profile, err := h.supabase.LoadCompanyProfile(ctx, product.CompanyID); err == nil &&
+			profile.OrgType == services.OrgTypeImport {
+			inlineRow(markup, tb.Btn{Text: "📨 Request approval", Data: "prde:" + short + ":request"})
+		}
+	}
 	inlineRow(markup,
 		tb.Btn{Text: "📷 Add product image", Data: "prd:" + short + ":img"},
 		tb.Btn{Text: "🗑 Delete", Data: "prdd:" + short},
@@ -321,6 +338,11 @@ func (h *AdminHandler) handleProductEditFieldStep(c tb.Context, ctx context.Cont
 		}
 	}
 
+	var before *services.MedicineListItem
+	if b, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"]); err == nil {
+		before = b
+	}
+
 	if err := h.applyProductEdit(ctx, userID, state, field.key, value); err != nil {
 		if errors.Is(err, services.ErrNotFound) {
 			h.fsm.ClearState(ctx, userID)
@@ -339,6 +361,21 @@ func (h *AdminHandler) handleProductEditFieldStep(c tb.Context, ctx context.Cont
 	}
 	if h.importer != nil {
 		if profile, err := h.supabase.FindImporterForChat(ctx, userID); err == nil && profile != nil {
+			if before != nil {
+				oldValue := field.value(before)
+				newValue := field.value(product)
+				if strings.TrimSpace(oldValue) != strings.TrimSpace(newValue) {
+					stateNote := ""
+					if before.PromotionStatus == services.PromotionApproved &&
+						product.PromotionStatus == services.PromotionSubmitted {
+						stateNote = " — returned to review"
+					}
+					h.notifyAdminPromotion(fmt.Sprintf("✏️ *%s* changed *%s* on *%s*: %s → %s%s",
+						escapeMD(profile.Name), escapeMD(field.label), escapeMD(product.Name),
+						escapeMD(oldValue), escapeMD(newValue), stateNote),
+						services.ShortID(product.ID))
+				}
+			}
 			return h.importer.showProduct(c, profile, services.ShortID(product.ID))
 		}
 	}
@@ -495,6 +532,11 @@ func (h *AdminHandler) handleOrgProductsCallback(c tb.Context, data string) erro
 			return err
 		}
 		return h.showOrgImport(c, comp)
+	case action == "request":
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.requestAllPromotions(c, comp)
 	case action == "list":
 		offset := 0
 		if len(parts) > 3 {
@@ -546,6 +588,9 @@ func (h *AdminHandler) handleProductEditCallback(c tb.Context, data string) erro
 	}
 	if action == "menu" || action == "" {
 		return h.showProductEditMenu(c, product)
+	}
+	if action == "request" {
+		return h.requestProductPromotion(c, product)
 	}
 	return h.startProductEditField(c, product, action)
 }

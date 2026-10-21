@@ -320,6 +320,8 @@ func (h *AdminHandler) sendProductCreated(c tb.Context, created *services.Medici
 	if h.importer != nil {
 		if profile, err := h.supabase.FindImporterForChat(context.Background(), c.Sender().ID); err == nil &&
 			profile != nil && profile.ID == created.CompanyID {
+			h.notifyAdminPromotion(fmt.Sprintf("📨 *%s* submitted *%s* for promotion.",
+				escapeMD(profile.Name), escapeMD(created.Name)), productShort)
 			if err := c.Send("✅ Submitted for review: *"+escapeMD(created.Name)+"*", tb.ModeMarkdown); err != nil {
 				return err
 			}

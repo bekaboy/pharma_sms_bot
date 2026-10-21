@@ -19,7 +19,7 @@ func TestPromotionMarksDistinguishReviewStates(t *testing.T) {
 			t.Errorf("%s: mark = %q, want %q", status, got, want)
 		}
 	}
-	if got := promotionStatusLabel(services.PromotionSubmitted); got != "waiting for review" {
+	if got := promotionStatusLabel(services.PromotionSubmitted); got != "needs your approval" {
 		t.Errorf("submitted label = %q", got)
 	}
 }

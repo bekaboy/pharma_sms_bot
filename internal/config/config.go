@@ -201,6 +201,23 @@ func (c *Config) InviteCooldown() time.Duration {
 // PromoterAllowlist returns the Telegram user IDs permitted to run promoter
 // commands. An empty result means nobody is allowed: promoter commands can send
 // SMS to every customer, so access must be granted explicitly.
+// AdminChatIDs returns the operator Telegram ids used for unsolicited
+// notifications. Ordering is irrelevant; invalid entries are ignored the same
+// way the authorizer ignores them.
+func (c *Config) AdminChatIDs() []int64 {
+	ids := []int64{}
+	for _, part := range strings.Split(c.AdminIDs, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if id, err := strconv.ParseInt(part, 10, 64); err == nil && id != 0 {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (c *Config) PromoterAllowlist() map[int64]bool {
 	allowed := make(map[int64]bool)
 	for _, part := range strings.Split(c.PromoterIDs, ",") {

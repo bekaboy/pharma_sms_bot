@@ -227,3 +227,147 @@ func TestOrgInviteConsume(t *testing.T) {
 		t.Fatal("wholesale organisation must not get an importer invite")
 	}
 }
+
+// The admin → importer → admin round trip, with the composer's view checked at
+// each step: only approved rows are promotable, and every write is audited.
+func TestPromotionTransitions(t *testing.T) {
+	c := liveClient(t)
+	ctx := context.Background()
+	companyID := createLiveCompany(t, c, "zz-promotions")
+	otherID := createLiveCompany(t, c, "zz-promotions-other")
+	for _, id := range []string{companyID, otherID} {
+		if _, err := c.Pool().Exec(ctx, `UPDATE companies SET org_type = 'import' WHERE id = $1`, id); err != nil {
+			t.Fatalf("mark importer: %v", err)
+		}
+	}
+
+	created, err := c.CreateProduct(ctx, NewProduct{
+		CompanyID:   companyID,
+		Name:        fmt.Sprintf("Zz Promo %d", time.Now().UnixNano()),
+		ProductType: ProductTypeMedicine,
+		Price:       9,
+		Strength:    "100mg",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	if status := productStatus(t, c, created.ID); status != PromotionDraft {
+		t.Fatalf("new admin product must be draft, got %q", status)
+	}
+
+	targets, err := c.RequestPromotionApproval(ctx, companyID, nil, 1)
+	if err != nil {
+		t.Fatalf("request all: %v", err)
+	}
+	if len(targets) != 1 || targets[0].ID != created.ID {
+		t.Fatalf("request all should target the draft: %+v", targets)
+	}
+	if status := productStatus(t, c, created.ID); status != PromotionSubmitted {
+		t.Fatalf("request must submit, got %q", status)
+	}
+	var submittedAt, requestedAt *time.Time
+	if err := c.Pool().QueryRow(ctx,
+		`SELECT submitted_at, promotion_requested_at FROM medicines WHERE id = $1`,
+		created.ID).Scan(&submittedAt, &requestedAt); err != nil {
+		t.Fatalf("read timestamps: %v", err)
+	}
+	if submittedAt == nil || requestedAt == nil {
+		t.Fatal("submitted_at and promotion_requested_at must be stamped")
+	}
+	assertAudit(t, c, "promotion.request", created.ID)
+
+	// Another organisation's id cannot be swept into the request.
+	otherProduct, err := c.CreateProduct(ctx, NewProduct{
+		CompanyID: otherID, Name: fmt.Sprintf("Zz Other %d", time.Now().UnixNano()),
+		ProductType: ProductTypeMedicine,
+	}, 1)
+	if err != nil {
+		t.Fatalf("create other draft: %v", err)
+	}
+	none, err := c.RequestPromotionApproval(ctx, companyID, []string{otherProduct.ID}, 1)
+	if err != nil {
+		t.Fatalf("scoped request: %v", err)
+	}
+	if len(none) != 0 {
+		t.Fatalf("cross-company request must be empty: %+v", none)
+	}
+	if status := productStatus(t, c, otherProduct.ID); status != PromotionDraft {
+		t.Fatalf("other product must stay draft, got %q", status)
+	}
+
+	if err := c.ApprovePromotion(ctx, companyID, created.ID, 2); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	assertAudit(t, c, "promotion.approved", created.ID)
+	if !promotable(t, c, companyID, created.ID) {
+		t.Fatal("approved product must be promotable")
+	}
+
+	if err := c.FlagForReview(ctx, companyID, created.ID, 1); err != nil {
+		t.Fatalf("flag for review: %v", err)
+	}
+	assertAudit(t, c, "promotion.flag_for_review", created.ID)
+	if promotable(t, c, companyID, created.ID) {
+		t.Fatal("flagged product must disappear from the composer set")
+	}
+	if err := c.FlagForReview(ctx, companyID, created.ID, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("flagging a non-approved row must be a no-op, got %v", err)
+	}
+
+	if err := c.DeclinePromotion(ctx, companyID, created.ID, "price is missing", 2); err != nil {
+		t.Fatalf("decline: %v", err)
+	}
+	assertAudit(t, c, "promotion.rejected", created.ID)
+	var reason string
+	if err := c.Pool().QueryRow(ctx,
+		`SELECT rejection_reason FROM medicines WHERE id = $1`, created.ID).Scan(&reason); err != nil {
+		t.Fatalf("read reason: %v", err)
+	}
+	if reason != "price is missing" {
+		t.Fatalf("rejection reason = %q", reason)
+	}
+
+	// A rejected row is eligible for a new request, which clears the reason.
+	targets, err = c.RequestPromotionApproval(ctx, companyID, []string{created.ID}, 1)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("re-request rejected product: %v %+v", err, targets)
+	}
+	if err := c.Pool().QueryRow(ctx,
+		`SELECT COALESCE(rejection_reason, '') FROM medicines WHERE id = $1`, created.ID).Scan(&reason); err != nil {
+		t.Fatalf("read cleared reason: %v", err)
+	}
+	if reason != "" {
+		t.Fatalf("request must clear the old reason, got %q", reason)
+	}
+	n, err := c.SubmissionCount(ctx, companyID, PromotionSubmitted)
+	if err != nil || n != 1 {
+		t.Fatalf("submission count = %d, %v", n, err)
+	}
+}
+
+func assertAudit(t *testing.T, c *SupabaseClient, action, targetID string) {
+	t.Helper()
+	var n int
+	if err := c.Pool().QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_log WHERE action = $1 AND target_id = $2`,
+		action, targetID).Scan(&n); err != nil {
+		t.Fatalf("audit query: %v", err)
+	}
+	if n == 0 {
+		t.Fatalf("missing audit row %q for %s", action, targetID)
+	}
+}
+
+func promotable(t *testing.T, c *SupabaseClient, companyID, productID string) bool {
+	t.Helper()
+	items, err := c.PromotableProducts(context.Background(), companyID)
+	if err != nil {
+		t.Fatalf("promotable: %v", err)
+	}
+	for _, p := range items {
+		if p.ID == productID {
+			return true
+		}
+	}
+	return false
+}

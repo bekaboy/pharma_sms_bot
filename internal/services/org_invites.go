@@ -207,5 +207,9 @@ func (c *SupabaseClient) SetProductPromotionStatus(ctx context.Context, companyI
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	c.audit(ctx, byChat, "promotion."+status, "medicines", medicineID, map[string]any{
+		"company_id": companyID,
+		"reason":     strings.TrimSpace(reason),
+	})
 	return nil
 }

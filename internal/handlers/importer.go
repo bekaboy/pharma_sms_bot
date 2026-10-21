@@ -345,7 +345,7 @@ func promotionStatusLabel(status string) string {
 	case services.PromotionApproved:
 		return "approved"
 	case services.PromotionSubmitted:
-		return "waiting for review"
+		return "needs your approval"
 	case services.PromotionRejected:
 		return "declined"
 	default:
@@ -393,6 +393,12 @@ func (h *ImporterHandler) decide(c tb.Context, profile *services.CompanyProfile,
 	if err := h.supabase.SetProductPromotionStatus(context.Background(), profile.ID, product.ID, status, reason, c.Sender().ID); err != nil {
 		return c.Send("Could not update the product. Please try again.")
 	}
+	verb := "declined"
+	if approve {
+		verb = "approved"
+	}
+	h.admin.notifyAdminPromotion(fmt.Sprintf("📣 *%s* %s *%s* for promotion.",
+		escapeMD(profile.Name), verb, escapeMD(product.Name)), services.ShortID(product.ID))
 	if err := c.Respond(&tb.CallbackResponse{Text: label}); err != nil {
 		return err
 	}
@@ -423,8 +429,10 @@ func (h *ImporterHandler) setPaused(c tb.Context, profile *services.CompanyProfi
 		return c.Send("Could not update promotions. Please try again.")
 	}
 	if paused {
+		h.admin.notifyAdminPromotion(fmt.Sprintf("⏸ *%s* paused promotions.", escapeMD(profile.Name)), "")
 		return c.Send("⏸ Promotions paused. Your products are hidden until you resume.", importerBackButton())
 	}
+	h.admin.notifyAdminPromotion(fmt.Sprintf("▶️ *%s* resumed promotions.", escapeMD(profile.Name)), "")
 	return c.Send("▶️ Promotions resumed. Your approved products are live again.", importerBackButton())
 }
 
