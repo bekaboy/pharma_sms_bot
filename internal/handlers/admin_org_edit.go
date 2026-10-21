@@ -125,10 +125,9 @@ func (h *AdminHandler) promptOrgEditField(c tb.Context, ctx context.Context, use
 		"Send `-` to clear it, or `cancel` to stop.", field.label, current)
 	if field.key == "org_type" {
 		markup := &tb.ReplyMarkup{}
-		inlineRow(markup,
-			tb.Btn{Text: services.OrgTypeLabel(services.OrgTypeWholesale), Data: "orgt:" + services.OrgTypeWholesale},
-			tb.Btn{Text: services.OrgTypeLabel(services.OrgTypeImport), Data: "orgt:" + services.OrgTypeImport},
-		)
+		for _, choice := range services.OrgTypeOptions() {
+			inlineRow(markup, tb.Btn{Text: services.OrgTypeLabel(choice), Data: "orgt:" + choice})
+		}
 		return c.Send(msg+"\n\nTap a type or type it.", markup, tb.ModeMarkdown)
 	}
 	return c.Send(msg, adminPromptKeyboard(""), tb.ModeMarkdown)
