@@ -335,3 +335,40 @@ func looksLikePhone(s string) bool {
 	}
 	return digits >= 5
 }
+
+// ChannelTitle resolves a channel's title through getChat. It is the boot and
+// compose-time check that the bot can see the channel; a numeric id alone
+// proves nothing.
+func (s *TelegramSender) ChannelTitle(ctx context.Context, chatID int64) (string, error) {
+	if chatID == 0 {
+		return "", fmt.Errorf("no channel id")
+	}
+	if s.bot == nil {
+		return "", fmt.Errorf("telegram is not available")
+	}
+	chat, err := s.bot.ChatByID(chatID)
+	if err != nil {
+		return "", err
+	}
+	if chat == nil {
+		return "", fmt.Errorf("channel %d not found", chatID)
+	}
+	return chat.Title, nil
+}
+
+// SendChannelPost publishes one message to a channel and returns its id. It
+// deliberately bypasses the DM pacer: a channel post is one message, not a
+// broadcast, and spending the day's DM budget on it would be wrong.
+func (s *TelegramSender) SendChannelPost(ctx context.Context, chatID int64, body string) (int, error) {
+	if chatID == 0 {
+		return 0, fmt.Errorf("no channel id")
+	}
+	if s.bot == nil {
+		return 0, fmt.Errorf("telegram is not available")
+	}
+	msg, err := s.bot.Send(tb.ChatID(chatID), body, tb.ModeMarkdown)
+	if err != nil {
+		return 0, err
+	}
+	return msg.ID, nil
+}

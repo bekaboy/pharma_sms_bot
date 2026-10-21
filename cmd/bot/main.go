@@ -131,6 +131,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("Bot error: %v", err)
 	}
+	// TELEGRAM_BOT_USERNAME is optional: the bot's own identity is the same
+	// value and is always available after a successful start.
+	if cfg.TelegramBotUsername == "" && bot.Me != nil {
+		cfg.TelegramBotUsername = bot.Me.Username
+	}
 
 	// Middleware must be registered before routes: v4 applies the global
 	// chain to handlers at Handle() time. Drop updates with no sender
@@ -194,6 +199,18 @@ func main() {
 	// pacer and daily cap, so it is built once.
 	telegramSender := services.NewTelegramSender(bot, cfg.TelegramDailyMax)
 
+	// Validate the channel once at boot. An unreachable channel otherwise looks
+	// like a silent composer failure at the moment the operator tries to post.
+	if cfg.ChannelPostingEnabled {
+		if cfg.TelegramChannelID == 0 {
+			log.Printf("WARNING: CHANNEL_POSTING_ENABLED is set but TELEGRAM_CHANNEL_ID is empty")
+		} else if title, err := telegramSender.ChannelTitle(context.Background(), cfg.TelegramChannelID); err != nil {
+			log.Printf("WARNING: channel %d is not reachable: %v", cfg.TelegramChannelID, err)
+		} else {
+			log.Printf("channel posting enabled: %s (%d)", title, cfg.TelegramChannelID)
+		}
+	}
+
 	// File storage for licences and product photos. A failure here is not fatal:
 	// the catalogue, campaigns and contact lists all work without it, so the
 	// bot starts and simply refuses uploads with a clear message.
@@ -208,8 +225,14 @@ func main() {
 	// Register handlers
 	companyHandler := handlers.NewCompanyHandler(bot, supabase, fsmManager, r2)
 	promoterHandler := handlers.NewPromoterHandler(bot, supabase, fsmManager, httpsms, cfg.PromoterAllowlist(), *cfg, telegramSender, r2)
+	// The wholesaler side is registered before /start's owner so both flows can
+	// reuse it: the company handler routes a linked buyer on /start, and the
+	// self-link flow continues into the same menu.
+	buyerHandler := handlers.NewBuyerHandler(bot, supabase)
+	buyerHandler.RegisterRoutes()
 
 	companyHandler.RegisterRoutes()
+	companyHandler.WithBuyerHandler(buyerHandler)
 	promoterHandler.RegisterRoutes()
 
 	// Single owner for free text, dispatched on the active FSM state so both
@@ -223,6 +246,7 @@ func main() {
 	// promoter flows.
 	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender)
 	adminHandler.RegisterRoutes()
+	adminHandler.WithBuyerHandler(buyerHandler)
 	// The promoter menu predates the dashboard, and Telegram keeps a reply
 	// keyboard on screen until it is removed. Operators tapping the old buttons
 	// are redirected to the dashboard rather than into a campaign flow.
@@ -237,7 +261,7 @@ func main() {
 	// The admin handler is constructed before the callback handler because
 	// telebot keeps exactly one handler per event: tb.OnCallback is owned here,
 	// and the organisation views' inline buttons are dispatched through it.
-	callbackHandler := handlers.NewCallbackHandler(bot, supabase, fsmManager, adminHandler)
+	callbackHandler := handlers.NewCallbackHandler(bot, supabase, fsmManager, adminHandler, buyerHandler)
 	callbackHandler.RegisterRoutes()
 
 	// Owner-facing product catalogue and submission to the promotional org.
@@ -276,12 +300,14 @@ func main() {
 	dispatcher := services.NewDispatcher(supabase, services.NewDispatcherConfig(),
 		func(ctx context.Context, campaign *services.DispatchCampaign, bodyFor func(services.CampaignMessage) string) (*services.SendOutcome, error) {
 			sender := services.NewCampaignSender(supabase, httpsms, services.SenderConfig{
-				PerSecond:  cfg.QueuePerSecond,
-				PauseEvery: cfg.QueuePauseEvery,
-				PauseFor:   time.Duration(cfg.QueuePauseSecs) * time.Second,
-				DailyMax:   cfg.DailyMax,
-				MaxRetries: 3,
-			}).WithTelegram(telegramSender, r2)
+				PerSecond:      cfg.QueuePerSecond,
+				PauseEvery:     cfg.QueuePauseEvery,
+				PauseFor:       time.Duration(cfg.QueuePauseSecs) * time.Second,
+				DailyMax:       cfg.DailyMax,
+				MaxRetries:     3,
+				InviteCooldown: cfg.InviteCooldown(),
+			}).WithTelegram(telegramSender, r2).
+				WithSelfLink(services.SelfLinkURL(cfg.TelegramBotUsername))
 			// The sender takes and refreshes the campaign's dispatch lease
 			// itself, so one owner records the heartbeat for every run,
 			// whether it was started here or from the bot.

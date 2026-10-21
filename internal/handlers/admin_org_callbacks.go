@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/services"
@@ -29,6 +30,10 @@ func (h *AdminHandler) handleOrgCallback(c tb.Context, data string) error {
 		return h.handleOrgListCallback(c, parts, ctx)
 	case "org":
 		return h.handleOrgEntityCallback(c, parts, ctx)
+	case "orge":
+		return h.handleOrgEditCallback(c, parts, ctx)
+	case "orgd":
+		return h.handleOrgDeleteCallback(c, parts, ctx)
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})
 	}
@@ -40,19 +45,37 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 	action := parts[1]
 
 	switch action {
-	case "next", "prev":
-		offset := callbackOffset(c, action == "next")
+	case "page":
+		offset := 0
+		if len(parts) > 2 {
+			if n, err := strconv.Atoi(parts[2]); err == nil && n >= 0 {
+				offset = n
+			}
+		}
+		include, search := orgPageOptions(parts[3:])
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-			Offset: offset,
-			Limit:  callbackPageSize,
-		})
-		if err != nil || page.Empty() {
-			return c.Send("No more organisations.")
+		return h.renderOrgsPage(c, search, "", include, offset)
+
+	case "all", "active":
+		include := action == "all"
+		_, search := orgPageOptions(parts[2:])
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
 		}
-		return h.renderOrgList(c, page)
+		return h.renderOrgsPage(c, search, "", include, 0)
+
+	case "next", "prev":
+		// Legacy payloads from messages sent before paging carried an offset.
+		offset := 0
+		if action == "next" {
+			offset = services.DefaultPageSize
+		}
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.renderOrgsPage(c, "", "", false, offset)
 
 	case "search":
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
@@ -70,15 +93,17 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 		return h.startNewOrgWizard(c)
 
 	case "lic":
-		offset := callbackOffset(c, action == "next")
+		offset := 0
+		if len(parts) > 2 {
+			offset = services.ParseIntDefault(parts[2], 0)
+		}
+		if offset < 0 {
+			offset = 0
+		}
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		page, err := h.supabase.ExpiringLicences(ctx, 90, offset, callbackPageSize)
-		if err != nil || page.Empty() {
-			return c.Send("No more licences.")
-		}
-		return h.renderLicenceList(c, page)
+		return h.renderMissingLicences(c, offset)
 
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})
@@ -119,13 +144,10 @@ func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx
 		return h.showOrgProfile(c, comp)
 
 	case "edit":
-		if err := c.Respond(&tb.CallbackResponse{Text: "Editing " + comp.Name}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("✏️ *Editing %s*\n\nSend:\n"+
-			"`/org %s set <field> <value>`\n\nFields: `%s`",
-			comp.Name, services.ShortID(comp.ID),
-			strings.Join(services.EditableCompanyFields(), "`, `")))
+		return h.showOrgEditMenu(c, comp.ID)
 
 	case "setup":
 		if err := c.Respond(&tb.CallbackResponse{Text: "Setting up " + comp.Name}); err != nil {
@@ -140,83 +162,123 @@ func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx
 		if err := c.Respond(&tb.CallbackResponse{Text: "Licence for " + comp.Name}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("📄 *Licence — %s*\n\n"+
-			"Set the number and expiry:\n"+
-			"`/org %s set license_number <number>`\n"+
-			"`/org %s set license_expires_at <YYYY-MM-DD>`\n\n"+
-			"Uploading the document itself comes with the media step.",
-			comp.Name, services.ShortID(comp.ID), services.ShortID(comp.ID)))
+		return h.sendOrgLicence(c, comp)
 
 	case "active":
-		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{Text: "Activated"}); err != nil {
 			return err
 		}
 		if err := h.supabase.SetCompanyStatus(ctx, comp.ID, services.CompanyActive, c.Sender().ID); err != nil {
 			return c.Send("❌ " + err.Error())
 		}
-		return h.showOrgProfile(c, comp)
+		return h.renderOrgsPageWithNotice(c, fmt.Sprintf("✅ *%s* activated.", escapeMD(comp.Name)), "", "", false, 0)
+
+	case "deactivate":
+		if err := c.Respond(&tb.CallbackResponse{Text: "Deactivated"}); err != nil {
+			return err
+		}
+		if err := h.supabase.SetCompanyStatus(ctx, comp.ID, services.CompanySuspended, c.Sender().ID); err != nil {
+			return c.Send("❌ " + err.Error())
+		}
+		return h.renderOrgsPageWithNotice(c, fmt.Sprintf("⏸ *%s* deactivated. It is hidden from the default list; use Show deactivated to find it again.", escapeMD(comp.Name)), "", "", false, 0)
 
 	case "del":
-		// Two-step: a single stray tap must not remove an organisation.
-		if err := c.Respond(&tb.CallbackResponse{Text: "Confirm delete", ShowAlert: true}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("🗑 Delete *%s*?\n\nThis is reversible only by an administrator. "+
-			"Send `/org %s delete` to confirm.", comp.Name, services.ShortID(comp.ID)),
-			tb.ModeMarkdown)
+		return h.confirmOrgDelete(c, comp)
 
-	case "import":
-		if err := c.Respond(&tb.CallbackResponse{Text: "Import for " + comp.Name}); err != nil {
+	case "import", "products":
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("📦 *Import products for %s*\n\n"+
-			"Send a CSV or Excel file with these columns:\n"+
-			"`name,category,unit,price,stock,expiry,notes`\n\n"+
-			"The import previews the changes before writing anything.",
-			comp.Name))
+		return h.showOrgProductsMenu(c, comp)
 
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})
 	}
 }
 
-// callbackOffset derives the offset for a page-navigation button.
-//
-// The callback data carries a direction rather than an absolute page number, so
-// the current offset is derived from the state this handler last rendered. That
-// state lives in the callback message's own position in the list: for now the
-// simple approach is to re-derive from the button's identity, which is why the
-// nav rows are re-rendered from the query each time.
-func callbackOffset(c tb.Context, forward bool) int {
-	if forward {
-		return callbackPageSize
-	}
-	return 0
-}
-
-// renderOrgList re-renders a page of organisations for a callback-driven view.
-func (h *AdminHandler) renderOrgList(c tb.Context, page services.Page[services.CompanySummary]) error {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "🏢 *Organisations* — %s\n\n", page.Range())
-	for _, o := range page.Items {
-		loc := o.Location
-		if loc == "" {
-			loc = "no location"
+// orgPageOptions reads the trailing ":all" and ":s=<query>" segments of a
+// paging payload. They are optional, so an older two-segment button still
+// renders the default list.
+func orgPageOptions(parts []string) (include bool, search string) {
+	for _, part := range parts {
+		switch {
+		case part == "all":
+			include = true
+		case strings.HasPrefix(part, "s="):
+			search = strings.TrimPrefix(part, "s=")
 		}
-		fmt.Fprintf(&sb, "✅ *%s*\n   %s · %d products\n   `%s`\n\n",
-			o.Name, loc, o.ProductCount, services.ShortID(o.ID))
 	}
-
-	markup := PageNav("orgs:list", page.HasPrev(), page.HasNext())
-	return c.Send(sb.String(), markup)
+	return include, search
 }
 
-func (h *AdminHandler) renderLicenceList(c tb.Context, page services.Page[services.LicenceExpiry]) error {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "📄 *Licences expiring within 90 days* — %s\n\n", page.Range())
-	for _, l := range page.Items {
-		fmt.Fprintf(&sb, "🟠 *%s*\n   %s · %d days\n   `%s`\n\n",
-			l.CompanyName, l.Number, l.DaysLeft, services.ShortID(l.CompanyID))
+// handleOrgEditCallback dispatches the field picker: "orge:<short>:menu" opens
+// it, "orge:<short>:<field>" starts that field's prompt.
+func (h *AdminHandler) handleOrgEditCallback(c tb.Context, parts []string, ctx context.Context) error {
+	if len(parts) < 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
 	}
-	return SendChunked(c, sb.String(), PageNav("orgs:lic", page.HasPrev(), page.HasNext()))
+	short := parts[1]
+	action := "menu"
+	if len(parts) > 2 {
+		action = parts[2]
+	}
+
+	comp, err := h.supabase.ResolveCompany(ctx, short)
+	if errors.Is(err, services.ErrNotFound) {
+		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
+	}
+	if err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Lookup failed", ShowAlert: true})
+	}
+
+	if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+		return err
+	}
+	if action == "menu" {
+		return h.showOrgEditMenu(c, comp.ID)
+	}
+	return h.startOrgEditField(c, comp.ID, action)
+}
+
+// handleOrgDeleteCallback is the confirmation: "orgd:<short>" asks,
+// "orgd:<short>:yes" deletes, "orgd:<short>:no" returns to the card.
+func (h *AdminHandler) handleOrgDeleteCallback(c tb.Context, parts []string, ctx context.Context) error {
+	if len(parts) < 2 {
+		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
+	}
+	short := parts[1]
+	action := ""
+	if len(parts) > 2 {
+		action = parts[2]
+	}
+
+	comp, err := h.supabase.ResolveCompany(ctx, short)
+	if errors.Is(err, services.ErrNotFound) {
+		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
+	}
+	if err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Lookup failed", ShowAlert: true})
+	}
+
+	switch action {
+	case "":
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.confirmOrgDelete(c, comp)
+	case "yes":
+		if err := c.Respond(&tb.CallbackResponse{Text: "Deleting…"}); err != nil {
+			return err
+		}
+		return h.deleteOrg(c, comp)
+	case "no":
+		if err := c.Respond(&tb.CallbackResponse{Text: "Cancelled"}); err != nil {
+			return err
+		}
+		return h.showOrgProfile(c, comp)
+	}
+	return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})
 }

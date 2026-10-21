@@ -33,8 +33,15 @@ func (h *AdminHandler) renderPending(c tb.Context, ctx context.Context) error {
 // renderPendingWithNotice leads with the decision just taken, so the operator
 // sees the outcome acknowledged before the next decision.
 func (h *AdminHandler) renderPendingWithNotice(c tb.Context, ctx context.Context, notice string) error {
+	return h.renderPendingPage(c, ctx, notice, 0)
+}
+
+func (h *AdminHandler) renderPendingPage(c tb.Context, ctx context.Context, notice string, offset int) error {
+	if offset < 0 {
+		offset = 0
+	}
 	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		Status: services.CompanyPending, Limit: 50,
+		Status: services.CompanyPending, Offset: offset, Limit: services.DefaultPageSize,
 	})
 	if err != nil {
 		return Screen{
@@ -44,26 +51,23 @@ func (h *AdminHandler) renderPendingWithNotice(c tb.Context, ctx context.Context
 	}
 
 	if page.Empty() {
-		return Screen{
-			Text: "✅ *No organisations are waiting.*\n\n" +
-				"Everything has been reviewed.",
-			Markup: inlineRows(
+		if offset > 0 {
+			return h.renderPendingPage(c, ctx, notice, 0)
+		}
+		return c.Send("✅ *No organisations are waiting.*\n\nEverything has been reviewed.",
+			inlineRows(
 				[]tb.Btn{{Text: "🏢 Organisations", Data: dashOrgs}},
 				backRow(),
-			),
-		}.Send(c)
+			), tb.ModeMarkdown)
 	}
 
 	var body strings.Builder
 	if notice != "" {
 		fmt.Fprintf(&body, "%s\n\n", notice)
 	}
-	fmt.Fprintf(&body, "⏳ *%d waiting for approval*\n\n", len(page.Items))
+	fmt.Fprintf(&body, "⏳ *%d waiting for approval* — %s\n\n", page.Total, page.Range())
 	for _, o := range page.Items {
 		line := fmt.Sprintf("*%s*\n   `%s`", escapeMD(o.Name), services.ShortID(o.ID))
-		if o.Location != "" {
-			line += " · " + escapeMD(o.Location)
-		}
 		line += fmt.Sprintf("\n   %d products · %d contacts", o.ProductCount, o.ContactCount)
 		if !o.HasLicense {
 			line += " · 📄 no licence"
@@ -71,26 +75,109 @@ func (h *AdminHandler) renderPendingWithNotice(c tb.Context, ctx context.Context
 		body.WriteString(line + "\n\n")
 	}
 
-	return Screen{
-		Text:   body.String() + "Approving lets the owner manage their catalogue and receive campaigns.",
-		Markup: pendingMarkup(page.Items),
-	}.Send(c)
+	return c.Send(body.String()+"Approving lets the owner manage their catalogue and receive campaigns.",
+		pendingMarkup(page.Items, offset, page.HasPrev(), page.HasNext()), tb.ModeMarkdown)
 }
 
-func pendingMarkup(items []services.CompanySummary) *tb.ReplyMarkup {
+func pendingMarkup(items []services.CompanySummary, offset int, hasPrev, hasNext bool) *tb.ReplyMarkup {
 	m := &tb.ReplyMarkup{}
 	for _, o := range items {
-		short := services.ShortID(o.ID)
-		inlineRow(m,
-			tb.Btn{Text: "✅ " + truncateLabel(o.Name), Data: "appr:" + short},
-			tb.Btn{Text: "❌ Reject", Data: "rej:" + short},
-		)
+		inlineRow(m, tb.Btn{
+			Text: "🔎 Review " + truncateLabel(o.Name),
+			Data: "orgr:" + services.ShortID(o.ID),
+		})
+	}
+	var nav []tb.Btn
+	if hasPrev {
+		prev := offset - services.DefaultPageSize
+		if prev < 0 {
+			prev = 0
+		}
+		nav = append(nav, tb.Btn{Text: "◀ Prev", Data: fmt.Sprintf("pend:%d", prev)})
+	}
+	if hasNext {
+		nav = append(nav, tb.Btn{Text: "Next ▶", Data: fmt.Sprintf("pend:%d", offset+services.DefaultPageSize)})
+	}
+	if len(nav) > 0 {
+		inlineRow(m, nav...)
 	}
 	inlineRow(m,
 		tb.Btn{Text: "🏢 All organisations", Data: dashOrgs},
 		homeButton(),
 	)
 	return m
+}
+
+// handleApprovalReviewCallback opens the detailed review card.
+//
+// The pending list used to put Approve and Reject directly on the row, so the
+// decision was one tap away from a summary that did not show the permit, the
+// TIN or the address. Reviewing now means seeing what is being approved first.
+func (h *AdminHandler) handleApprovalReviewCallback(c tb.Context, data string) error {
+	ctx := context.Background()
+	short := strings.TrimPrefix(data, "orgr:")
+	if short == data {
+		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
+	}
+
+	comp, err := h.supabase.ResolveCompany(ctx, short)
+	if errors.Is(err, services.ErrNotFound) {
+		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
+	}
+	if err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Lookup failed", ShowAlert: true})
+	}
+
+	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	if err != nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Could not load details", ShowAlert: true})
+	}
+	if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+		return err
+	}
+
+	short = services.ShortID(profile.ID)
+	orgType := services.OrgTypeLabel(profile.OrgType)
+	if orgType == "" {
+		orgType = "not set"
+	}
+	licence := "missing"
+	if profile.LicenseMediaID != nil && strings.TrimSpace(*profile.LicenseMediaID) != "" {
+		licence = "attached"
+	}
+	valueOrMissing := func(v string) string {
+		if strings.TrimSpace(v) == "" {
+			return "_not set_"
+		}
+		return escapeMD(v)
+	}
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "🔎 *Review — %s*\n", escapeMD(profile.Name))
+	fmt.Fprintf(&sb, "ID: `%s` · %s\n\n", short, statusLabel(profile.Status))
+	fmt.Fprintf(&sb, "Type: %s\n", escapeMD(orgType))
+	fmt.Fprintf(&sb, "TIN: %s\n", valueOrMissing(profile.TINNumber))
+	fmt.Fprintf(&sb, "Address: %s\n", valueOrMissing(profile.Address))
+	fmt.Fprintf(&sb, "Phone: %s\n", valueOrMissing(profile.Phone))
+	fmt.Fprintf(&sb, "\n📄 Licence: %s\n", licence)
+	fmt.Fprintf(&sb, "\n📦 Products: %d · 👥 Contacts: %d · 📨 Campaigns: %d\n",
+		profile.ProductCount, profile.ContactCount, profile.CampaignCount)
+	fmt.Fprintf(&sb, "\nCreated: %s", profile.CreatedAt.Format("02 Jan 2006"))
+
+	markup := &tb.ReplyMarkup{}
+	inlineRow(markup,
+		tb.Btn{Text: "✅ Approve", Data: "appr:" + short},
+		tb.Btn{Text: "❌ Reject", Data: "rej:" + short},
+	)
+	inlineRow(markup,
+		tb.Btn{Text: "✏️ Edit details", Data: "orge:" + short + ":menu"},
+		tb.Btn{Text: "📄 Licence", Data: "org:" + short + ":lic"},
+	)
+	inlineRow(markup,
+		tb.Btn{Text: "↩ Back to queue", Data: dashPending},
+		homeButton(),
+	)
+	return c.Send(sb.String(), markup, tb.ModeMarkdown)
 }
 
 // handleApprovalCallback applies a decision from the pending list.

@@ -12,20 +12,26 @@ import (
 // The two templates must stay distinguishable, because the whole safety of the
 // import path rests on the header telling them apart. A column leaking from one
 // into the other would make both files ambiguous.
-// Only `name` may be REQUIRED in the notes, and it must match what the importer
-// actually insists on.
+// A product needs an identity but not one specific column: a medicine has a
+// generic name, equipment has an equipment name. No column may claim to be
+// unconditionally required, and the notes must say which columns carry identity.
 func TestTemplateNotesNameTheRequiredColumn(t *testing.T) {
-	var required []string
 	for _, c := range ProductTemplateColumns {
 		if strings.Contains(c.Note, "REQUIRED") {
-			required = append(required, c.Name)
+			t.Errorf("product column %q claims to be required; identity is per row", c.Name)
 		}
 	}
-	if len(required) != 1 || required[0] != "name" {
-		t.Errorf("product template marks %v as required, want exactly [name]", required)
+	var notes strings.Builder
+	for _, c := range ProductTemplateColumns {
+		notes.WriteString(c.Note + "\n")
+	}
+	for _, want := range []string{"generic_name", "equipment_name"} {
+		if !strings.Contains(notes.String(), want) {
+			t.Errorf("template notes do not explain %q", want)
+		}
 	}
 
-	required = nil
+	var required []string
 	for _, c := range ContactTemplateColumns {
 		if strings.Contains(c.Note, "REQUIRED") {
 			required = append(required, c.Name)
@@ -58,8 +64,8 @@ func TestProductTemplateExamplesParse(t *testing.T) {
 		if len(row) != len(ProductTemplateColumns) {
 			t.Errorf("example row %d has %d cells, want %d", i+1, len(row), len(ProductTemplateColumns))
 		}
-		if row[0] == "" {
-			t.Errorf("example row %d has no name, so the importer would reject it", i+1)
+		if row[1] == "" && row[2] == "" && row[3] == "" {
+			t.Errorf("example row %d has no generic name, equipment name or brand, so the importer would reject it", i+1)
 		}
 	}
 }

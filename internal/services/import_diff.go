@@ -100,7 +100,11 @@ func (c *SupabaseClient) existingProductState(ctx context.Context, companyID str
 		       COALESCE(stock_qty,0), expiry_date, COALESCE(notes,''),
 		       COALESCE(brand,''), COALESCE(generic_name,''), COALESCE(strength,''),
 		       COALESCE(dosage_form,''), COALESCE(manufacturer,''), COALESCE(pack_size,''),
-		       COALESCE(rx_required,false)
+		       COALESCE(rx_required,false), COALESCE(product_type,'medicine'),
+		       COALESCE(equipment_name,''), COALESCE(equipment_info,''),
+		       COALESCE(origin_country,''), COALESCE(bulk_price,0),
+		       COALESCE(bulk_min_qty,0), COALESCE(units_per_box,0),
+		       COALESCE(boxes_per_carton,0)
 		  FROM medicines WHERE company_id = $1
 	`, companyID)
 	if err != nil {
@@ -117,7 +121,9 @@ func (c *SupabaseClient) existingProductState(ctx context.Context, companyID str
 		)
 		if err := rows.Scan(&m.ID, &m.Name, &m.Category, &m.Unit, &m.Price, &m.StockQty,
 			&expiry, &m.Notes, &m.Brand, &m.GenericName, &m.Strength, &m.DosageForm,
-			&m.Manufacturer, &m.PackSize, &rxNeeded); err != nil {
+			&m.Manufacturer, &m.PackSize, &rxNeeded, &m.ProductType,
+			&m.EquipmentName, &m.EquipmentInfo, &m.OriginCountry, &m.BulkPrice,
+			&m.BulkMinQty, &m.UnitsPerBox, &m.BoxesPerCarton); err != nil {
 			return nil, err
 		}
 		m.ExpiryDate = expiry
@@ -175,6 +181,15 @@ func productPayload(m Medicine) map[string]any {
 		"manufacturer": m.Manufacturer,
 		"pack_size":    m.PackSize,
 		"rx_required":  m.RxRequired,
+
+		"product_type":     m.ProductType,
+		"equipment_name":   m.EquipmentName,
+		"equipment_info":   m.EquipmentInfo,
+		"origin_country":   m.OriginCountry,
+		"bulk_price":       m.BulkPrice,
+		"bulk_min_qty":     m.BulkMinQty,
+		"units_per_box":    m.UnitsPerBox,
+		"boxes_per_carton": m.BoxesPerCarton,
 	}
 	if m.ExpiryDate != nil {
 		p["expiry_date"] = m.ExpiryDate.Format("2006-01-02")
@@ -205,16 +220,17 @@ func contactPayload(b Buyer) map[string]any {
 // spreadsheet cell does not read as a change.
 func productPayloadEqual(stored, incoming map[string]any) bool {
 	for _, key := range []string{"name", "category", "unit", "notes", "brand",
-		"generic_name", "strength", "dosage_form", "manufacturer", "pack_size"} {
+		"generic_name", "strength", "dosage_form", "manufacturer", "pack_size",
+		"product_type", "equipment_name", "equipment_info", "origin_country"} {
 		if normaliseScalar(stored[key]) != normaliseScalar(incoming[key]) {
 			return false
 		}
 	}
-	if !equalNumber(stored["price"], incoming["price"]) {
-		return false
-	}
-	if !equalNumber(stored["stock_qty"], incoming["stock_qty"]) {
-		return false
+	for _, key := range []string{"price", "stock_qty", "bulk_price", "bulk_min_qty",
+		"units_per_box", "boxes_per_carton"} {
+		if !equalNumber(stored[key], incoming[key]) {
+			return false
+		}
 	}
 	if !strings.EqualFold(normaliseScalar(stored["rx_required"]), normaliseScalar(incoming["rx_required"])) {
 		return false

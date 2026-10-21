@@ -40,7 +40,7 @@ func productFilters() []productFilter {
 	return []productFilter{
 		{code: "all", label: "📦 All", apply: func(q *services.ProductQuery) {}},
 		{code: "stock", label: "✅ In stock", apply: func(q *services.ProductQuery) { q.InStockOnly = true }},
-		{code: "noimg", label: "🖼 No photo", apply: func(q *services.ProductQuery) { q.MissingImageOnly = true }},
+		{code: "noimg", label: "🖼 No image", apply: func(q *services.ProductQuery) { q.MissingImageOnly = true }},
 		{code: "exp", label: "⚠️ Expiring", apply: func(q *services.ProductQuery) {
 			// The clearance window that matters commercially: stock within
 			// 90 days of expiry is what a distributor needs to move.
@@ -149,7 +149,7 @@ func (h *AdminHandler) renderProductList(c tb.Context, spec productListSpec) err
 	orgLabel := "all organisations"
 	if spec.orgShort != "" {
 		if comp, err := h.supabase.ResolveCompany(ctx, spec.orgShort); err == nil {
-			orgLabel = comp.Name
+			orgLabel = escapeMD(comp.Name)
 		}
 	}
 
@@ -173,24 +173,24 @@ func (h *AdminHandler) renderProductList(c tb.Context, spec productListSpec) err
 			expiry = " · exp " + p.ExpiryDate.Format("2006-01")
 		}
 		fmt.Fprintf(&sb, "%s *%s*\n   %s · %.2f ETB · %s%s\n   `%s`\n\n",
-			img, productLabel(p), p.CompanyName, p.Price, stock, expiry,
+			img, productLabel(p), escapeMD(p.CompanyName), p.Price, stock, expiry,
 			services.ShortID(p.ID))
 	}
 
 	markup := productListMarkup(spec, page)
-	return SendChunked(c, sb.String(), markup)
+	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 
 // productLabel renders a product the way an operator reads it: the name first,
 // then the detail that distinguishes one strength from another. Without the
 // strength and form, "Paracetamol" and "Paracetamol Syrup" are indistinguishable.
 func productLabel(p services.MedicineListItem) string {
-	parts := []string{p.Name}
+	parts := []string{escapeMD(p.Name)}
 	if p.Strength != "" {
-		parts = append(parts, p.Strength)
+		parts = append(parts, escapeMD(p.Strength))
 	}
 	if p.DosageForm != "" {
-		parts = append(parts, p.DosageForm)
+		parts = append(parts, escapeMD(p.DosageForm))
 	}
 	return strings.Join(parts, " ")
 }
@@ -250,12 +250,12 @@ func (h *AdminHandler) searchProducts(c tb.Context, search string) error {
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "🔍 *%q* — %s\n\n", search, page.Range())
+	fmt.Fprintf(&sb, "🔍 *%q* — %s\n\n", escapeMD(search), page.Range())
 	for _, p := range page.Items {
 		fmt.Fprintf(&sb, "*%s*\n   %s · %.2f ETB · %d in stock\n   `%s`\n\n",
-			productLabel(p), p.CompanyName, p.Price, p.StockQty, services.ShortID(p.ID))
+			productLabel(p), escapeMD(p.CompanyName), p.Price, p.StockQty, services.ShortID(p.ID))
 	}
-	return SendChunked(c, sb.String(), &tb.ReplyMarkup{})
+	return SendChunked(c, sb.String(), &tb.ReplyMarkup{}, tb.ModeMarkdown)
 }
 
 // handleProductMissingImages is the bulk-attach worklist. At tens of thousands
@@ -274,14 +274,14 @@ func (h *AdminHandler) handleProductMissingImages(c tb.Context) error {
 		return c.Send("Could not load the worklist.")
 	}
 	if page.Empty() {
-		return c.Send("🎉 Every product has a photo.")
+		return c.Send("🎉 Every product has an image.")
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "🖼 *Products still missing a photo* — %s\n\n", page.Range())
+	fmt.Fprintf(&sb, "🖼 *Products still missing an image* — %s\n\n", page.Range())
 	for _, p := range page.Items {
 		fmt.Fprintf(&sb, "*%s*\n   %s\n   `%s`\n\n",
-			productLabel(p), p.CompanyName, services.ShortID(p.ID))
+			productLabel(p), escapeMD(p.CompanyName), services.ShortID(p.ID))
 	}
 
 	markup := &tb.ReplyMarkup{}
@@ -295,7 +295,7 @@ func (h *AdminHandler) handleProductMissingImages(c tb.Context) error {
 		}
 		inlineRow(markup, nav...)
 	}
-	return SendChunked(c, sb.String(), markup)
+	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 
 // handleProductAdd: /product add <org> <name> [price] [stock]
@@ -349,7 +349,7 @@ func (h *AdminHandler) handleProductCommand(c tb.Context) error {
 			"`/product <id>` — details\n" +
 			"`/product <id> set <field> <value>` — edit\n" +
 			"`/product <id> del` — delete\n" +
-			"`/product dup` — products with no photo\n\n" +
+			"`/product dup` — products with no image\n\n" +
 			"Fields: `" + strings.Join(services.EditableProductFields(), "`, `") + "`")
 	}
 
@@ -373,9 +373,7 @@ func (h *AdminHandler) handleProductCommand(c tb.Context) error {
 	case "set", "edit":
 		return h.productSetField(c, product, a[2:])
 	case "photo", "img":
-		return c.Send(fmt.Sprintf("🖼 *Photo — %s*\n\nAttach the image as your next message and it is "+
-			"attached to this product. Or tap 📷 in Telegram's attach menu.",
-			productLabel(*product)))
+		return h.showProductPhotoPrompt(c, product)
 	case "del", "delete":
 		return h.productDelete(c, product)
 	default:
@@ -416,7 +414,7 @@ func (h *AdminHandler) productDelete(c tb.Context, product *services.MedicineLis
 		return c.Send("❌ " + err.Error())
 	}
 	return c.Send(fmt.Sprintf("🗑 *%s* deleted from %s.",
-		productLabel(*product), product.CompanyName))
+		productLabel(*product), escapeMD(product.CompanyName)), tb.ModeMarkdown)
 }
 
 func (h *AdminHandler) showProductDetail(c tb.Context, p *services.MedicineListItem) error {
@@ -431,26 +429,26 @@ func (h *AdminHandler) showProductDetail(c tb.Context, p *services.MedicineListI
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "💊 *%s*\n", productLabel(*p))
 	fmt.Fprintf(&sb, "ID: `%s`\n", services.ShortID(p.ID))
-	fmt.Fprintf(&sb, "Organisation: *%s* (`%s`)\n", p.CompanyName, services.ShortID(p.CompanyID))
+	fmt.Fprintf(&sb, "Organisation: *%s* (`%s`)\n", escapeMD(p.CompanyName), services.ShortID(p.CompanyID))
 
 	if p.Brand != "" {
-		fmt.Fprintf(&sb, "Brand: %s\n", p.Brand)
+		fmt.Fprintf(&sb, "Brand: %s\n", escapeMD(p.Brand))
 	}
 	if p.GenericName != "" {
-		fmt.Fprintf(&sb, "Generic: %s\n", p.GenericName)
+		fmt.Fprintf(&sb, "Generic: %s\n", escapeMD(p.GenericName))
 	}
 	if p.Manufacturer != "" {
-		fmt.Fprintf(&sb, "Manufacturer: %s\n", p.Manufacturer)
+		fmt.Fprintf(&sb, "Manufacturer: %s\n", escapeMD(p.Manufacturer))
 	}
 	if p.PackSize != "" {
-		fmt.Fprintf(&sb, "Pack: %s\n", p.PackSize)
+		fmt.Fprintf(&sb, "Pack: %s\n", escapeMD(p.PackSize))
 	}
 	if p.Category != "" {
-		fmt.Fprintf(&sb, "Category: %s\n", p.Category)
+		fmt.Fprintf(&sb, "Category: %s\n", escapeMD(p.Category))
 	}
 
 	sb.WriteString("\n")
-	fmt.Fprintf(&sb, "Price: *%.2f ETB**%s\n", p.Price, unitSuffix(p.Unit))
+	fmt.Fprintf(&sb, "Price: *%.2f ETB*%s\n", p.Price, escapeMD(unitSuffix(p.Unit)))
 	stock := fmt.Sprintf("%d", p.StockQty)
 	if p.StockQty == 0 {
 		stock = "*0 — out of stock*"
@@ -471,20 +469,20 @@ func (h *AdminHandler) showProductDetail(c tb.Context, p *services.MedicineListI
 		sb.WriteString("Prescription only: *yes*\n")
 	}
 	if !p.HasImage {
-		sb.WriteString("Photo: *none yet*\n")
+		sb.WriteString("Image: *none yet*\n")
 	}
 	if p.PromotionStatus != "" && p.PromotionStatus != "draft" {
 		fmt.Fprintf(&sb, "Review: %s\n", p.PromotionStatus)
 	}
 	if p.Notes != "" {
-		fmt.Fprintf(&sb, "\n%s\n", p.Notes)
+		fmt.Fprintf(&sb, "\n%s\n", escapeMD(p.Notes))
 	}
 
 	short := services.ShortID(p.ID)
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
 		tb.Btn{Text: "✏️ Edit", Data: fmt.Sprintf("%s:%s:edit", cbProductItem, short)},
-		tb.Btn{Text: "🖼 Photo", Data: fmt.Sprintf("%s:%s:img", cbProductItem, short)},
+		tb.Btn{Text: "🖼 Add product image", Data: fmt.Sprintf("%s:%s:img", cbProductItem, short)},
 	)
 	inlineRow(markup,
 		tb.Btn{Text: "🗑 Delete", Data: fmt.Sprintf("%s:%s:del", cbProductItem, short)},

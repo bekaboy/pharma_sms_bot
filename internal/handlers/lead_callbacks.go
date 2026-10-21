@@ -163,6 +163,10 @@ func (h *AdminHandler) handleSelfLink(c tb.Context) error {
 		_ = err
 	}
 
+	if h.buyers != nil {
+		return h.buyers.RenderMenu(c)
+	}
+
 	return c.Send(
 		"✅ You are connected.\n\n"+
 			"You will get special offers and availability updates here as well as by SMS. "+

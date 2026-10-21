@@ -27,10 +27,14 @@ const (
 	dashHome     = "dash:home"
 	dashPending  = "dash:pending"
 	dashProducts = "dash:products"
+	dashChannel  = "dash:channel"
+
+	cbAdminCancel = "admcancel"
 )
 
 func (h *AdminHandler) renderDashboard(c tb.Context) error {
 	ctx := context.Background()
+	h.clearLicenceUploadState(ctx, c.Sender().ID)
 
 	counts, err := h.supabase.CountCompaniesByStatus(ctx)
 	if err != nil {
@@ -50,23 +54,25 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 		Status: services.CompanyPending, Limit: 50,
 	})
 	if err == nil && !pending.Empty() {
-		lines = append(lines, "", fmt.Sprintf("⏳ *%d waiting for approval*", len(pending.Items)))
+		lines = append(lines, "", fmt.Sprintf("⏳ *%d waiting for approval*", pending.Total))
 	}
 
 	// A half-finished session is invisible otherwise, and the operator is left
-	// guessing whether their last answer was saved.
-	if h.inOnboarding(c) {
+	// guessing whether their last answer was saved. The database check covers
+	// the case where Redis lost the cursor but the organisation still exists.
+	resuming := h.inOnboarding(c) || h.hasIncompleteProfile(ctx)
+	if resuming {
 		lines = append(lines, "", "⏳ *You have an unfinished setup.*")
 	}
 
-	markup := dashboardMarkup(h.inOnboarding(c), !pending.Empty())
+	markup := dashboardMarkup(resuming, !pending.Empty())
 
 	// No RemoveKeyboard here. Telegram resolves a reply_markup carrying both
 	// remove_keyboard and inline_keyboard in favour of removing the keyboard,
 	// and the buttons are then silently dropped: the operator sees a bare text
 	// message and concludes the dashboard has no buttons. The leftover promoter
 	// keyboard is handled by redirecting an admin who taps one of its buttons.
-	return c.Send(strings.Join(lines, "\n"), markup)
+	return c.Send(strings.Join(lines, "\n"), markup, tb.ModeMarkdown)
 }
 
 // inOnboarding reports whether the sender is mid-wizard.
@@ -79,10 +85,22 @@ func (h *AdminHandler) inOnboarding(c tb.Context) bool {
 		return false
 	}
 	switch state {
-	case fsm.StateCompanySetup, fsm.StateProductCreate, fsm.StateContacts:
+	case fsm.StateCompanySetup, fsm.StateProductCreate, fsm.StateProductImage, fsm.StateContacts,
+		fsm.StateOrgEditField, fsm.StateProductEditField, fsm.StateOrgLicenceUpload:
 		return true
 	}
 	return false
+}
+
+// hasIncompleteProfile reports whether any organisation was created but never
+// finished, even when the Redis cursor is gone. It backs Continue setup.
+func (h *AdminHandler) hasIncompleteProfile(ctx context.Context) bool {
+	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
+		ProfileIncomplete: true,
+		IncludeSuspended:  true,
+		Limit:             1,
+	})
+	return err == nil && !page.Empty()
 }
 
 // handleDashboardCell routes a dashboard button to the existing handler for that
@@ -135,6 +153,11 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderProductsEntry(c, ctx)
+	case dashChannel:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.handleChannelCommand(c)
 
 	case dashPending:
 		if err := respond(); err != nil {
@@ -151,6 +174,12 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.resumeOnboarding(c, ctx)
+	case cbAdminCancel:
+		if err := c.Respond(&tb.CallbackResponse{Text: "Cancelled"}); err != nil {
+			return err
+		}
+		h.fsm.ClearState(ctx, c.Sender().ID)
+		return h.renderDashboard(c)
 	}
 	return c.Respond(&tb.CallbackResponse{Text: "Unknown action", ShowAlert: true})
 }
@@ -179,6 +208,21 @@ func (h *AdminHandler) handleDashboard(c tb.Context) error {
 	return h.renderDashboard(c)
 }
 
+// adminPromptKeyboard is the inline pair used by the builders: Skip is only
+// offered where the current question can be left blank. A reply keyboard here
+// would send its label as text and collide with the owner-flow handlers that
+// own the same button labels.
+func adminPromptKeyboard(skipData string) *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	row := make([]tb.Btn, 0, 2)
+	if skipData != "" {
+		row = append(row, tb.Btn{Text: "⏭️ Skip", Data: skipData})
+	}
+	row = append(row, tb.Btn{Text: "❌ Cancel", Data: cbAdminCancel})
+	inlineRow(m, row...)
+	return m
+}
+
 // dashboardMarkup builds the button grid.
 //
 // It is separated from rendering so a test can assert the dashboard actually
@@ -189,11 +233,14 @@ func (h *AdminHandler) handleDashboard(c tb.Context) error {
 func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 	m := &tb.ReplyMarkup{}
 
-	primary := tb.Btn{Text: "➕ New organisation", Data: dashNewOrg}
+	// New is always available. Continue appears beside it only when there is a
+	// half-finished wizard, so starting a new organisation and resuming one are
+	// two distinct taps rather than one button whose meaning changes.
+	primary := []tb.Btn{{Text: "➕ New organisation", Data: dashNewOrg}}
 	if resuming {
-		primary = tb.Btn{Text: "⏯ Continue setup", Data: dashResume}
+		primary = append(primary, tb.Btn{Text: "⏯ Continue setup", Data: dashResume})
 	}
-	inlineRow(m, primary)
+	inlineRow(m, primary...)
 
 	// The approval queue leads while it is non-empty: it is the only dashboard
 	// item that is time-sensitive and the only one with someone blocked.
@@ -210,6 +257,7 @@ func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 	)
 	inlineRow(m,
 		tb.Btn{Text: "📨 Campaigns", Data: dashCampaign},
+		tb.Btn{Text: "📣 Channel", Data: dashChannel},
 		tb.Btn{Text: "👥 Staff", Data: dashStaff},
 	)
 	return m

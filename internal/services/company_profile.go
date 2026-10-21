@@ -18,6 +18,8 @@ import (
 type CompanyProfile struct {
 	Company
 	Status           string
+	OrgType          string
+	TINNumber        string
 	Location         string
 	Address          string
 	Phone            string
@@ -47,7 +49,8 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 	var p CompanyProfile
 	err := c.pool.QueryRow(ctx, `
 		SELECT co.id, co.name, COALESCE(co.telegram_chat_id, 0), co.api_key, co.invite_code, co.created_at,
-		       co.status, COALESCE(co.location,''), COALESCE(co.address,''), COALESCE(co.phone,''),
+		       co.status, COALESCE(co.org_type,''), COALESCE(co.tin_number,''),
+		       COALESCE(co.location,''), COALESCE(co.address,''), COALESCE(co.phone,''),
 		       COALESCE(co.email,''), COALESCE(co.website,''), COALESCE(co.description,''),
 		       COALESCE(co.license_number,''), COALESCE(co.license_type,''),
 		       co.license_issued_at, co.license_expires_at,
@@ -59,7 +62,8 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 		  FROM companies co
 		 WHERE co.id = $1 AND co.deleted_at IS NULL
 	`, companyID).Scan(&p.ID, &p.Name, &p.TelegramChatID, &p.APIKey, &p.InviteCode, &p.CreatedAt,
-		&p.Status, &p.Location, &p.Address, &p.Phone, &p.Email, &p.Website, &p.Description,
+		&p.Status, &p.OrgType, &p.TINNumber,
+		&p.Location, &p.Address, &p.Phone, &p.Email, &p.Website, &p.Description,
 		&p.LicenseNumber, &p.LicenseType, &p.LicenseIssuedAt, &p.LicenseExpiresAt,
 		&p.LicenseMediaID, &p.LogoMediaID, &p.Notes, &p.ProfileComplete,
 		&p.ProductCount, &p.ContactCount, &p.CampaignCount)
@@ -72,6 +76,42 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 	return &p, nil
 }
 
+// Organisation kinds. The bot asks for one of these two, and the approval
+// review shows it, because a wholesaler and an importer are regulated
+// differently.
+const (
+	OrgTypeWholesale = "wholesale"
+	OrgTypeImport    = "import"
+)
+
+// OrgTypeOptions lists the organisation kinds offered by the wizard and the
+// profile editor, excluding the empty value, which means "not recorded".
+func OrgTypeOptions() []string {
+	return []string{OrgTypeWholesale, OrgTypeImport}
+}
+
+// ValidOrgType reports whether v is an offered organisation kind. The empty
+// value is accepted so a field can be cleared while editing.
+func ValidOrgType(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", OrgTypeWholesale, OrgTypeImport:
+		return true
+	}
+	return false
+}
+
+// OrgTypeLabel renders an organisation kind for a screen.
+func OrgTypeLabel(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case OrgTypeWholesale:
+		return "Wholesale"
+	case OrgTypeImport:
+		return "Import"
+	default:
+		return "Not recorded"
+	}
+}
+
 // companyProfileFields is the allowlist of columns an admin may set through
 // UpdateCompanyProfile.
 //
@@ -82,18 +122,13 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 // ids, which are managed by their own operations and would otherwise be
 // reachable by typo.
 var companyProfileFields = map[string]string{
-	"name":               "name",
-	"location":           "location",
-	"address":            "address",
-	"phone":              "phone",
-	"email":              "email",
-	"website":            "website",
-	"description":        "description",
-	"notes":              "notes",
-	"license_number":     "license_number",
-	"license_type":       "license_type",
-	"license_issued_at":  "license_issued_at",
-	"license_expires_at": "license_expires_at",
+	"name":        "name",
+	"org_type":    "org_type",
+	"tin_number":  "tin_number",
+	"address":     "address",
+	"phone":       "phone",
+	"description": "description",
+	"notes":       "notes",
 }
 
 // EditableCompanyFields lists the profile fields, for building help text so the
@@ -110,8 +145,7 @@ func EditableCompanyFields() []string {
 // UpdateCompanyProfile applies a partial update to one organisation.
 //
 // Fields absent from updates are left alone. A field set to an empty string
-// clears it, which is how an operator removes a stale licence number or a
-// location that no longer applies.
+// clears it, which is how an operator removes a stale TIN or address.
 func (c *SupabaseClient) UpdateCompanyProfile(ctx context.Context, companyID string, byAdmin int64, updates map[string]string) (int, error) {
 	if len(updates) == 0 {
 		return 0, nil
@@ -148,6 +182,17 @@ func (c *SupabaseClient) UpdateCompanyProfile(ctx context.Context, companyID str
 			if len(raw) > 120 {
 				return 0, fmt.Errorf("name is too long (max 120 characters)")
 			}
+		}
+
+		if column == "org_type" {
+			raw = strings.ToLower(raw)
+			if !ValidOrgType(raw) {
+				return 0, fmt.Errorf("org_type must be wholesale or import, got %q", raw)
+			}
+		}
+
+		if column == "tin_number" && len(raw) > 40 {
+			return 0, fmt.Errorf("tin_number is too long (max 40 characters)")
 		}
 		values[column] = raw
 	}
@@ -241,13 +286,13 @@ func GenerateInviteCode(n int) (string, error) {
 	return string(out), nil
 }
 
-// CreateCompanyForAdmin creates an organisation with an optional location.
+// CreateCompanyForAdmin creates an organisation.
 //
 // CreateCompany (the original path) leaves invite_code empty because it expects
 // the owner to bind a chat first; this variant issues a code immediately so the
 // organisation is addressable the moment it is created, which is what an
 // admin-driven workflow needs.
-func (c *SupabaseClient) CreateCompanyForAdmin(ctx context.Context, name, location string, byAdmin int64) (*Company, error) {
+func (c *SupabaseClient) CreateCompanyForAdmin(ctx context.Context, name string, byAdmin int64) (*Company, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("company name is required")
@@ -288,10 +333,10 @@ func (c *SupabaseClient) CreateCompanyForAdmin(ctx context.Context, name, locati
 		// index, and GetCompanyForChat matches on the id, so an unbound
 		// organisation is invisible to that lookup either way.
 		err = c.pool.QueryRow(ctx, `
-			INSERT INTO companies (name, telegram_chat_id, location, invite_code, notes, status)
-			VALUES ($1, NULL, $2, $3, '', $4)
+			INSERT INTO companies (name, telegram_chat_id, invite_code, notes, status)
+			VALUES ($1, NULL, $2, '', $3)
 			RETURNING id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
-		`, name, strings.TrimSpace(location), code, CompanyPending).Scan(
+		`, name, code, CompanyPending).Scan(
 			&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey, &comp.InviteCode, &comp.CreatedAt)
 		if err == nil {
 			break
@@ -309,7 +354,7 @@ func (c *SupabaseClient) CreateCompanyForAdmin(ctx context.Context, name, locati
 	}
 
 	c.audit(ctx, byAdmin, "company.create", "companies", comp.ID, map[string]any{
-		"name": name, "location": comp.InviteCode,
+		"name": name, "invite_code": comp.InviteCode,
 	})
 	return &comp, nil
 }

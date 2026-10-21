@@ -92,10 +92,13 @@ func TestTemplatesRemainDistinguishable(t *testing.T) {
 func TestTemplateColumnsAreAllRead(t *testing.T) {
 	read := map[string]bool{
 		// products
-		"name": true, "brand": true, "generic_name": true, "strength": true,
+		"number": true, "name": true, "brand": true, "generic_name": true,
+		"equipment_name": true, "equipment_info": true, "strength": true,
 		"dosage_form": true, "manufacturer": true, "pack_size": true,
 		"rx_required": true, "category": true, "unit": true, "price": true,
-		"stock": true, "expiry": true, "notes": true,
+		"bulk_price": true, "bulk_min_qty": true, "units_per_box": true,
+		"boxes_per_carton": true, "manufactured_country": true, "stock": true,
+		"expiry": true, "notes": true,
 		// contacts
 		"phone_number": true, "company_name": true, "region": true,
 		"tags": true, "tier": true,

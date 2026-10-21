@@ -208,6 +208,17 @@ type Medicine struct {
 	Manufacturer string `json:"manufacturer"`
 	PackSize     string `json:"pack_size"`
 	RxRequired   bool   `json:"rx_required"`
+
+	// Equipment, origin and packaging. A catalogue covers medical equipment as
+	// well as medicines, and both are sold in boxes of units.
+	ProductType    string  `json:"product_type"`
+	EquipmentName  string  `json:"equipment_name"`
+	EquipmentInfo  string  `json:"equipment_info"`
+	OriginCountry  string  `json:"origin_country"`
+	BulkPrice      float64 `json:"bulk_price"`
+	BulkMinQty     int     `json:"bulk_min_qty"`
+	UnitsPerBox    int     `json:"units_per_box"`
+	BoxesPerCarton int     `json:"boxes_per_carton"`
 }
 
 // adminMedicineColumns and scanMedicine keep the catalogue list and the
@@ -222,7 +233,9 @@ type Medicine struct {
 // detail was blank.
 const adminMedicineColumns = `id, company_id, name, category, unit, price, stock_qty,
 	expiry_date, notes, updated_at, brand, generic_name, strength, dosage_form,
-	manufacturer, pack_size, rx_required`
+	manufacturer, pack_size, rx_required, product_type, equipment_name,
+	equipment_info, origin_country, bulk_price, bulk_min_qty, units_per_box,
+	boxes_per_carton`
 
 // rowScanner is satisfied by both pgx.Rows and pgx.Row.
 type rowScanner interface {
@@ -234,6 +247,8 @@ func medicineScanDest(m *Medicine) []any {
 		&m.ID, &m.CompanyID, &m.Name, &m.Category, &m.Unit, &m.Price, &m.StockQty,
 		&m.ExpiryDate, &m.Notes, &m.UpdatedAt, &m.Brand, &m.GenericName, &m.Strength,
 		&m.DosageForm, &m.Manufacturer, &m.PackSize, &m.RxRequired,
+		&m.ProductType, &m.EquipmentName, &m.EquipmentInfo, &m.OriginCountry,
+		&m.BulkPrice, &m.BulkMinQty, &m.UnitsPerBox, &m.BoxesPerCarton,
 	}
 }
 
@@ -362,6 +377,12 @@ type Buyer struct {
 	Tags        []string `json:"tags"`
 	Tier        string   `json:"tier"`
 	OptIn       bool     `json:"opt_in"`
+	// TelegramChatID is 0 until the contact presses Start on their invite link.
+	TelegramChatID int64 `json:"telegram_chat_id"`
+	TelegramOptIn  bool  `json:"telegram_opt_in"`
+	// TelegramInvitedAt is the last time an SMS carrying an invite was
+	// delivered, and is what the cooldown reads.
+	TelegramInvitedAt *time.Time `json:"telegram_invited_at"`
 }
 
 // buyerColumns is the contact projection, in the order the buyer scan expects.
@@ -370,8 +391,9 @@ type Buyer struct {
 // dropped a column again: company_name and tier were written by the importer
 // for the life of the project and read by nothing, so the contact screen and
 // the campaign preview showed contacts with their organisation and tier blank.
-const buyerColumns = `id, company_id, phone_number, name, COALESCE(company_name,''),
-	region, tags, COALESCE(tier,''), opt_in`
+const buyerColumns = `id, company_id, phone_number, COALESCE(name,''), COALESCE(company_name,''),
+	COALESCE(region,''), tags, COALESCE(tier,''), opt_in,
+	COALESCE(telegram_chat_id,0), COALESCE(telegram_opt_in,false), telegram_invited_at`
 
 // buyerScanDest is the scan side of buyerColumns. They are kept together so a
 // column added to one cannot be forgotten in the other.
@@ -379,6 +401,7 @@ func buyerScanDest(b *Buyer) []any {
 	return []any{
 		&b.ID, &b.CompanyID, &b.Phone, &b.Name, &b.CompanyName,
 		&b.Region, &b.Tags, &b.Tier, &b.OptIn,
+		&b.TelegramChatID, &b.TelegramOptIn, &b.TelegramInvitedAt,
 	}
 }
 

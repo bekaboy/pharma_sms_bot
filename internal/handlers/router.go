@@ -53,12 +53,16 @@ func (r *TextRouter) Handle(c tb.Context) error {
 		switch state {
 		case fsm.StateCompanySetup:
 			return r.admin.HandleText(c)
-		case fsm.StateProductCreate:
+		case fsm.StateProductCreate, fsm.StateProductImage:
 			return r.admin.HandleText(c)
 		case fsm.StateContacts:
 			return r.admin.HandleContactsText(c, c.Text())
 		case fsm.StateOrgSearch:
 			return r.admin.HandleOrgSearchText(c, c.Text())
+		case fsm.StateOrgEditField, fsm.StateProductEditField:
+			return r.admin.HandleText(c)
+		case fsm.StateOrgLicenceUpload:
+			return r.admin.handleOrgLicenceUploadText(c, c.Text())
 		}
 	}
 

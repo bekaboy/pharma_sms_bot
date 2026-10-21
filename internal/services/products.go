@@ -47,6 +47,17 @@ type MedicineListItem struct {
 	PackSize     string `json:"pack_size"`
 	RxRequired   bool   `json:"rx_required"`
 
+	// Equipment, origin, packaging and bulk pricing fill out a catalogue that
+	// is not only medicines.
+	ProductType    string  `json:"product_type"`
+	EquipmentName  string  `json:"equipment_name"`
+	EquipmentInfo  string  `json:"equipment_info"`
+	OriginCountry  string  `json:"origin_country"`
+	BulkPrice      float64 `json:"bulk_price"`
+	BulkMinQty     int     `json:"bulk_min_qty"`
+	UnitsPerBox    int     `json:"units_per_box"`
+	BoxesPerCarton int     `json:"boxes_per_carton"`
+
 	// HasImage is a boolean rather than the media id because the browse views
 	// only need to decide whether to show an image or the "no photo" chip.
 	HasImage bool `json:"has_image"`
@@ -63,7 +74,12 @@ const medicineColumns = `
 	m.promotion_status, COALESCE(m.rejection_reason,''), m.submitted_at, m.reviewed_at,
 	COALESCE(m.brand,''), COALESCE(m.generic_name,''), COALESCE(m.strength,''),
 	COALESCE(m.dosage_form,''), COALESCE(m.manufacturer,''), COALESCE(m.pack_size,''),
-	COALESCE(m.rx_required,false), (m.image_media_id IS NOT NULL)`
+	COALESCE(m.rx_required,false),
+	COALESCE(m.product_type,'medicine'), COALESCE(m.equipment_name,''),
+	COALESCE(m.equipment_info,''), COALESCE(m.origin_country,''),
+	COALESCE(m.bulk_price,0), COALESCE(m.bulk_min_qty,0),
+	COALESCE(m.units_per_box,0), COALESCE(m.boxes_per_carton,0),
+	(m.image_media_id IS NOT NULL)`
 
 // scanMedicine reads one row in medicineColumns order.
 func scanMedicine(row pgx.Row) (*MedicineListItem, error) {
@@ -72,7 +88,10 @@ func scanMedicine(row pgx.Row) (*MedicineListItem, error) {
 		&m.Unit, &m.Price, &m.StockQty, &m.ExpiryDate, &m.Notes,
 		&m.PromotionStatus, &m.RejectionReason, &m.SubmittedAt, &m.ReviewedAt,
 		&m.Brand, &m.GenericName, &m.Strength, &m.DosageForm, &m.Manufacturer,
-		&m.PackSize, &m.RxRequired, &m.HasImage)
+		&m.PackSize, &m.RxRequired,
+		&m.ProductType, &m.EquipmentName, &m.EquipmentInfo, &m.OriginCountry,
+		&m.BulkPrice, &m.BulkMinQty, &m.UnitsPerBox, &m.BoxesPerCarton,
+		&m.HasImage)
 	if err != nil {
 		return nil, err
 	}

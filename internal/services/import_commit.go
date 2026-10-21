@@ -123,13 +123,21 @@ func (c *SupabaseClient) CommitImport(ctx context.Context, batchID string, byAdm
 
 // applyProductRow inserts or updates one product from a staged payload.
 func applyProductRow(ctx context.Context, tx txRunner, companyID string, row ImportRow) error {
+	productType := stringOf(row.Payload["product_type"])
+	if !ValidProductType(productType) || productType == "" {
+		productType = ProductTypeMedicine
+	}
+
 	if row.Action == ImportNew {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO medicines (
 			  company_id, name, normalised_name, category, unit, price, stock_qty,
 			  expiry_date, notes, brand, generic_name, strength, dosage_form,
-			  manufacturer, pack_size, rx_required, stock_updated_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now())
+			  manufacturer, pack_size, rx_required, stock_updated_at,
+			  product_type, equipment_name, equipment_info, origin_country,
+			  bulk_price, bulk_min_qty, units_per_box, boxes_per_carton
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now(),
+			          $17,$18,$19,$20,$21,$22,$23,$24)
 		`, companyID, stringOf(row.Payload["name"]), row.Key,
 			stringOf(row.Payload["category"]), stringOf(row.Payload["unit"]),
 			floatOf(row.Payload["price"]), intOf(row.Payload["stock_qty"]),
@@ -137,7 +145,11 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 			stringOf(row.Payload["brand"]), stringOf(row.Payload["generic_name"]),
 			stringOf(row.Payload["strength"]), stringOf(row.Payload["dosage_form"]),
 			stringOf(row.Payload["manufacturer"]), stringOf(row.Payload["pack_size"]),
-			boolOf(row.Payload["rx_required"]))
+			boolOf(row.Payload["rx_required"]),
+			productType, stringOf(row.Payload["equipment_name"]),
+			stringOf(row.Payload["equipment_info"]), stringOf(row.Payload["origin_country"]),
+			floatOf(row.Payload["bulk_price"]), intOf(row.Payload["bulk_min_qty"]),
+			intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]))
 		return err
 	}
 
@@ -149,7 +161,10 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 		   SET name = $3, category = $4, unit = $5, price = $6, stock_qty = $7,
 		       expiry_date = $8, notes = $9, brand = $10, generic_name = $11,
 		       strength = $12, dosage_form = $13, manufacturer = $14, pack_size = $15,
-		       rx_required = $16, normalised_name = $2, stock_updated_at = now()
+		       rx_required = $16, normalised_name = $2, stock_updated_at = now(),
+		       product_type = $17, equipment_name = $18, equipment_info = $19,
+		       origin_country = $20, bulk_price = $21, bulk_min_qty = $22,
+		       units_per_box = $23, boxes_per_carton = $24
 		 WHERE company_id = $1 AND normalised_name = $2
 	`, companyID, row.Key,
 		stringOf(row.Payload["name"]), stringOf(row.Payload["category"]),
@@ -158,7 +173,11 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 		stringOf(row.Payload["notes"]), stringOf(row.Payload["brand"]),
 		stringOf(row.Payload["generic_name"]), stringOf(row.Payload["strength"]),
 		stringOf(row.Payload["dosage_form"]), stringOf(row.Payload["manufacturer"]),
-		stringOf(row.Payload["pack_size"]), boolOf(row.Payload["rx_required"]))
+		stringOf(row.Payload["pack_size"]), boolOf(row.Payload["rx_required"]),
+		productType, stringOf(row.Payload["equipment_name"]),
+		stringOf(row.Payload["equipment_info"]), stringOf(row.Payload["origin_country"]),
+		floatOf(row.Payload["bulk_price"]), intOf(row.Payload["bulk_min_qty"]),
+		intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]))
 	return err
 }
 
@@ -287,12 +306,20 @@ func deleteImportedRow(ctx context.Context, tx txRunner, companyID, kind string,
 func restoreImportedRow(ctx context.Context, tx txRunner, companyID, kind string, row ImportRow) error {
 	switch kind {
 	case ImportProducts:
+		// A snapshot taken before migration 016 has no product_type. Restoring
+		// it must not try to write an empty string into the CHECK constraint.
+		productType := stringOf(row.Previous["product_type"])
+		if !ValidProductType(productType) || productType == "" {
+			productType = ProductTypeMedicine
+		}
 		_, err := tx.Exec(ctx, `
 			UPDATE medicines
 			   SET name = $3, category = $4, unit = $5, price = $6, stock_qty = $7,
 			       expiry_date = $8, notes = $9, brand = $10, generic_name = $11,
 			       strength = $12, dosage_form = $13, manufacturer = $14, pack_size = $15,
-			       rx_required = $16
+			       rx_required = $16, product_type = $17, equipment_name = $18,
+			       equipment_info = $19, origin_country = $20, bulk_price = $21,
+			       bulk_min_qty = $22, units_per_box = $23, boxes_per_carton = $24
 			 WHERE company_id = $1 AND normalised_name = $2
 		`, companyID, row.Key,
 			stringOf(row.Previous["name"]), stringOf(row.Previous["category"]),
@@ -301,7 +328,11 @@ func restoreImportedRow(ctx context.Context, tx txRunner, companyID, kind string
 			stringOf(row.Previous["notes"]), stringOf(row.Previous["brand"]),
 			stringOf(row.Previous["generic_name"]), stringOf(row.Previous["strength"]),
 			stringOf(row.Previous["dosage_form"]), stringOf(row.Previous["manufacturer"]),
-			stringOf(row.Previous["pack_size"]), boolOf(row.Previous["rx_required"]))
+			stringOf(row.Previous["pack_size"]), boolOf(row.Previous["rx_required"]),
+			productType, stringOf(row.Previous["equipment_name"]),
+			stringOf(row.Previous["equipment_info"]), stringOf(row.Previous["origin_country"]),
+			floatOf(row.Previous["bulk_price"]), intOf(row.Previous["bulk_min_qty"]),
+			intOf(row.Previous["units_per_box"]), intOf(row.Previous["boxes_per_carton"]))
 		return err
 	case ImportContacts:
 		_, err := tx.Exec(ctx, `

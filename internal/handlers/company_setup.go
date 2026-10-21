@@ -6,16 +6,15 @@ import (
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/fsm"
-	"github.com/httpsms/telegram-bot/internal/keyboards"
 	"github.com/httpsms/telegram-bot/internal/services"
 	tb "gopkg.in/telebot.v4"
 )
 
-// A company is created from /org new with a name and a location, but the schema
-// carries a full profile: contact details, a description, and the import permit
-// that decides whether the organisation can legally trade at all. None of it
-// could be entered, because the only writer was a command taking free-form
-// arguments that an operator has to remember rather than be prompted for.
+// A company is created from /org new with a name, but the schema carries a full
+// profile: contact details and the licence document that decides whether the
+// organisation can legally trade at all. None of it could be entered, because
+// the only writer was a command taking free-form arguments that an operator has
+// to remember rather than be prompted for.
 //
 // This is the guided replacement. Each answer is written as it is given, so an
 // interrupted session loses nothing, and every question can be skipped and
@@ -28,23 +27,32 @@ type setupField struct {
 	// required blocks the "finish early" shortcut, so a wizard cannot be
 	// completed with the one field that makes the organisation addressable.
 	required bool
+	// choice restricts the answer to a fixed set, offered as inline buttons.
+	choice []string
 }
 
-// Order matters: identity and location first, then how to reach them, then the
-// licence, because that is the order an operator is asked the same questions in
-// on paper and answering out of order only makes them read ahead.
+// The wizard asks only what the organisation card and the approval review
+// actually use. Name and kind identify it, address and phone reach it, TIN
+// appears on the permit, and the licence document is attached at the end rather
+// than typed as a number.
 var companySetupFields = []setupField{
 	{key: "name", label: "Organisation name", example: "Acme Pharmaceuticals PLC", required: true},
-	{key: "location", label: "Location / city", example: "Addis Ababa"},
+	{key: "org_type", label: "Organisation type", example: "wholesale or import", required: true,
+		choice: services.OrgTypeOptions()},
 	{key: "address", label: "Full address", example: "Bole Sub City, Addis Ababa"},
 	{key: "phone", label: "Phone", example: "+251911234567"},
-	{key: "email", label: "Email", example: "info@acme.et"},
-	{key: "website", label: "Website", example: "https://acme.et"},
-	{key: "description", label: "One-line description", example: "Pharmaceutical distributor"},
-	{key: "license_number", label: "Import licence number", example: "MED-1234"},
-	{key: "license_type", label: "Licence type", example: "Wholesale"},
-	{key: "license_issued_at", label: "Licence issued (YYYY-MM-DD)", example: "2025-01-15"},
-	{key: "license_expires_at", label: "Licence expires (YYYY-MM-DD)", example: "2027-01-14"},
+	{key: "tin_number", label: "TIN number", example: "1234567890"},
+	{key: "license_media", label: "Licence document", example: "attach a PDF, JPG or PNG"},
+}
+
+// setupFieldIndex returns the step number of a field, or -1.
+func setupFieldIndex(key string) int {
+	for i, f := range companySetupFields {
+		if f.key == key {
+			return i
+		}
+	}
+	return -1
 }
 
 // skipTokens are the answers treated as "leave this blank". A dash is the
@@ -85,18 +93,40 @@ func (h *AdminHandler) startNewOrgWizard(c tb.Context) error {
 	// Abandoning a half-finished organisation to start another would leave the
 	// first one pending forever with no way back, so it is refused explicitly
 	// rather than silently replaced.
-	if h.inOnboarding(c) {
+	if h.inOnboarding(c) || h.hasIncompleteProfile(ctx) {
 		return c.Send("⏳ You already have an unfinished setup.\n\n"+
-			"Press *Continue setup* to carry on, or send `cancel` to abandon it and start over.",
+			"Press *Continue setup* on the dashboard to carry on.",
 			tb.ModeMarkdown)
 	}
 
 	if err := h.fsm.SetState(ctx, c.Sender().ID, fsm.StateCompanySetup, map[string]string{}, 0); err != nil {
 		return c.Send("❌ Could not start: " + err.Error())
 	}
-	return c.Send(nextSetupQuestion(0),
-		keyboards.SkipKeyboard(),
-		tb.ModeMarkdown)
+	return c.Send(nextSetupQuestion(0), setupQuestionKeyboard(0), tb.ModeMarkdown)
+}
+
+// setupQuestionKeyboard offers the allowed values as buttons when a question
+// has a fixed answer set. Free-text is still accepted, so an operator who
+// types "wholesale" is not told to use the buttons they had not noticed.
+func setupQuestionKeyboard(step int) *tb.ReplyMarkup {
+	if step >= 0 && step < len(companySetupFields) {
+		if choices := companySetupFields[step].choice; len(choices) > 0 {
+			markup := &tb.ReplyMarkup{}
+			buttons := make([]tb.Btn, 0, len(choices))
+			for _, choice := range choices {
+				buttons = append(buttons, tb.Btn{
+					Text: services.OrgTypeLabel(choice),
+					Data: "orgt:" + choice,
+				})
+			}
+			inlineRow(markup, buttons...)
+			return markup
+		}
+		if companySetupFields[step].required {
+			return adminPromptKeyboard("")
+		}
+	}
+	return adminPromptKeyboard(fmt.Sprintf("orgskip:%d", step))
 }
 
 // resumeOnboarding re-enters whatever wizard the sender left open, telling them
@@ -105,7 +135,7 @@ func (h *AdminHandler) resumeOnboarding(c tb.Context, ctx context.Context) error
 	userID := c.Sender().ID
 	state, err := h.fsm.GetState(ctx, userID)
 	if err != nil || state == nil {
-		return c.Send("There is nothing to continue. Start from *New organisation* on the dashboard.")
+		return h.resumeIncompleteProfile(c, ctx)
 	}
 
 	switch state.State {
@@ -114,19 +144,64 @@ func (h *AdminHandler) resumeOnboarding(c tb.Context, ctx context.Context) error
 			return h.finishCompanySetup(c, ctx, userID, state.Data["company_id"], state.Data["org_short"], "")
 		}
 		return c.Send("⏯ Continuing organisation setup.\n\n"+nextSetupQuestion(state.Step),
-			keyboards.SkipKeyboard(), tb.ModeMarkdown)
+			setupQuestionKeyboard(state.Step), tb.ModeMarkdown)
 
 	case fsm.StateProductCreate:
 		if state.Step >= len(productCreateFields) {
 			return h.finishProductCreate(c, ctx, userID)
 		}
 		return c.Send("⏯ Continuing the product builder.\n\n"+
-			nextProductQuestion(state.Step, state.Step), keyboards.SkipKeyboard(), tb.ModeMarkdown)
+			nextProductQuestion(state.Step, state.Step), productQuestionKeyboard(state), tb.ModeMarkdown)
+
+	case fsm.StateProductImage:
+		return h.promptProductImage(c, state.Data["product_name"])
+
+	case fsm.StateOrgLicenceUpload:
+		comp, err := h.supabase.GetCompanyByID(ctx, state.Data["company_id"])
+		if err != nil {
+			return h.resumeIncompleteProfile(c, ctx)
+		}
+		return h.sendOrgLicence(c, comp)
+
+	case fsm.StateOrgEditField:
+		return h.promptOrgEditField(c, ctx, userID, state)
+
+	case fsm.StateProductEditField:
+		return h.promptProductEditField(c, ctx, userID, state)
 
 	case fsm.StateContacts:
 		return h.continueContacts(c, ctx, userID, state)
 	}
 	return c.Send("There is nothing to continue.")
+}
+
+// resumeIncompleteProfile recovers a setup that survived a Redis restart.
+// The question answers are already in Postgres; only the cursor was lost.
+func (h *AdminHandler) resumeIncompleteProfile(c tb.Context, ctx context.Context) error {
+	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
+		ProfileIncomplete: true,
+		IncludeSuspended:  true,
+		Limit:             20,
+	})
+	if err != nil {
+		return c.Send("❌ Could not look up unfinished setups.")
+	}
+	if page.Empty() {
+		return c.Send("There is nothing to continue. Start from *New organisation* on the dashboard.")
+	}
+	if len(page.Items) == 1 {
+		return h.startCompanySetup(c, page.Items[0].ID)
+	}
+
+	markup := &tb.ReplyMarkup{}
+	for _, org := range page.Items {
+		inlineRow(markup, tb.Btn{
+			Text: truncateLabel(org.Name),
+			Data: "org:" + services.ShortID(org.ID) + ":setup",
+		})
+	}
+	inlineRow(markup, homeButton())
+	return c.Send("⏯ *Choose the setup to continue*", markup, tb.ModeMarkdown)
 }
 
 // handleOrgSetupCommandWithID starts the wizard from an inline button, where the
@@ -145,13 +220,57 @@ func (h *AdminHandler) startCompanySetup(c tb.Context, companyID string) error {
 		return c.Send("❌ Could not load the organisation: " + err.Error())
 	}
 
-	if err := h.fsm.SetState(ctx, c.Sender().ID, fsm.StateCompanySetup, map[string]string{
+	step := firstMissingSetupStep(profile)
+	markup := &tb.ReplyMarkup{}
+	data := map[string]string{
 		"company_id": companyID,
 		"org_short":  services.ShortID(companyID),
-	}, 0); err != nil {
+		"name":       profile.Name,
+		"org_type":   profile.OrgType,
+	}
+	if err := h.fsm.SetState(ctx, c.Sender().ID, fsm.StateCompanySetup, data, step); err != nil {
 		return c.Send("❌ Could not start the setup: " + err.Error())
 	}
-	return c.Send(companySetupIntro(profile), keyboards.CancelKeyboard())
+	if step < 0 {
+		h.fsm.ClearState(ctx, c.Sender().ID)
+		_ = h.supabase.MarkCompanyProfileComplete(ctx, companyID, c.Sender().ID)
+		inlineRow(markup,
+			tb.Btn{Text: "✏️ Edit details", Data: "orge:" + services.ShortID(companyID) + ":menu"},
+			tb.Btn{Text: "🏠 Dashboard", Data: dashHome},
+		)
+		return c.Send(companySetupIntro(profile)+"\n\nEverything is already recorded.",
+			markup, tb.ModeMarkdown)
+	}
+	return c.Send(companySetupIntro(profile)+"\n\n"+nextSetupQuestion(step),
+		setupQuestionKeyboard(step), tb.ModeMarkdown)
+}
+
+// firstMissingSetupStep is where a resumed wizard should start: the first
+// question without an answer. Returning -1 means the profile is complete.
+func firstMissingSetupStep(p *services.CompanyProfile) int {
+	for i, f := range companySetupFields {
+		value := ""
+		switch f.key {
+		case "name":
+			value = p.Name
+		case "org_type":
+			value = p.OrgType
+		case "address":
+			value = p.Address
+		case "phone":
+			value = p.Phone
+		case "tin_number":
+			value = p.TINNumber
+		case "license_media":
+			if p.LicenseMediaID != nil {
+				value = *p.LicenseMediaID
+			}
+		}
+		if strings.TrimSpace(value) == "" {
+			return i
+		}
+	}
+	return -1
 }
 
 // handleOrgSetupStep consumes one answer and asks the next question.
@@ -191,7 +310,7 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 			return c.Send("❌ " + err.Error())
 		}
 
-		comp, err := h.supabase.CreateCompanyForAdmin(ctx, name, "", userID)
+		comp, err := h.supabase.CreateCompanyForAdmin(ctx, name, userID)
 		if err != nil {
 			return c.Send("❌ " + err.Error())
 		}
@@ -199,32 +318,58 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 		state.Data["company_id"] = companyID
 		state.Data["org_short"] = services.ShortID(companyID)
 		state.Data["name"] = name
+		// Make the new organisation active, so the licence attachment and the
+		// product builder that follow know which organisation they belong to
+		// without asking for it again.
+		_ = h.fsm.SetActiveOrg(ctx, userID, services.ShortID(companyID))
 
 		if err := h.fsm.SetState(ctx, userID, fsm.StateCompanySetup, state.Data, step+1); err != nil {
 			return c.Send("✅ Created *" + escapeMD(name) + "*\n\n❌ But progress could not be saved: " + err.Error())
 		}
 		return c.Send(fmt.Sprintf("✅ Created *%s*\nID: `%s`\n\n%s",
 			escapeMD(name), services.ShortID(companyID), nextSetupQuestion(step+1)),
-			keyboards.SkipKeyboard(), tb.ModeMarkdown)
+			setupQuestionKeyboard(step+1), tb.ModeMarkdown)
 	}
 
-	if strings.EqualFold(strings.TrimSpace(text), "cancel") {
+	trimmed := strings.TrimSpace(text)
+	if strings.EqualFold(trimmed, "cancel") {
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("Cancelled. Nothing was changed since your last answer.")
 	}
 
-	// "done" is accepted at any point so a short profile does not mean ten more
-	// round trips, but the location is mandatory.
-	if isSkipToken(text) && len(text) <= len("skip") {
-		if hasRequiredFields(state.Data) {
-			return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Location is required; enter it or `/org setup <org>` later to finish.")
+	// "done" stops early, but only once the two fields that make the
+	// organisation identifiable exist. Accepting it at the first question
+	// produced an organisation with no name to show on any screen.
+	if strings.EqualFold(trimmed, "done") {
+		if !hasRequiredFields(state.Data) {
+			return c.Send("❌ Name and organisation type are required before finishing.\n\n"+
+				nextSetupQuestion(step), setupQuestionKeyboard(step), tb.ModeMarkdown)
 		}
 		return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Setup finished early.")
 	}
 
-	if !isSkipToken(text) {
+	// The licence is a file, not a text column. A typed answer here cannot be
+	// stored, so the question explains the upload instead of pretending to
+	// accept one.
+	if field.key == "license_media" {
+		if isSkipToken(trimmed) {
+			return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "Licence will be missing from the profile.")
+		}
+		return c.Send("📎 Attach the licence as a PDF, JPG or PNG using the attachment button.\n\n"+
+			"Send `-` to finish without it; you can upload it later from the organisation card.", tb.ModeMarkdown)
+	}
+
+	if isSkipToken(trimmed) {
+		if field.required {
+			return c.Send("❌ "+field.label+" is required.\n\n"+nextSetupQuestion(step),
+				setupQuestionKeyboard(step), tb.ModeMarkdown)
+		}
+		// Leaving an answer blank keeps whatever was recorded before; the
+		// wizard is a way to fill gaps, not a way to erase a profile by
+		// pressing skip.
+	} else {
 		if err := validateSetupField(field, text); err != nil {
-			return c.Send("❌ " + err.Error())
+			return c.Send("❌ "+err.Error(), setupQuestionKeyboard(step), tb.ModeMarkdown)
 		}
 		value := strings.TrimSpace(text)
 		if _, err := h.supabase.UpdateCompanyProfile(ctx, companyID, userID, map[string]string{
@@ -233,10 +378,6 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 			return c.Send("❌ Could not save " + field.label + ": " + err.Error())
 		}
 		state.Data[field.key] = value
-	} else {
-		// Record the skip so a re-run does not re-ask, but leave any value that
-		// was entered by an earlier session alone.
-		state.Data[field.key] = ""
 	}
 
 	if err := h.fsm.SetState(ctx, userID, fsm.StateCompanySetup, state.Data, step+1); err != nil {
@@ -246,7 +387,44 @@ func (h *AdminHandler) handleOrgSetupStep(c tb.Context, text string) error {
 	if step+1 >= len(companySetupFields) {
 		return h.finishCompanySetup(c, ctx, userID, companyID, state.Data["org_short"], "")
 	}
-	return c.Send(nextSetupQuestion(step+1), keyboards.SkipKeyboard(), tb.ModeMarkdown)
+	return c.Send(nextSetupQuestion(step+1), setupQuestionKeyboard(step+1), tb.ModeMarkdown)
+}
+
+// handleOrgSetupSkipCallback leaves the current optional answer blank. It
+// mirrors the typed "-" path, including finishing when the licence is skipped.
+func (h *AdminHandler) handleOrgSetupSkipCallback(c tb.Context, data string) error {
+	ctx := context.Background()
+	userID := c.Sender().ID
+	step := services.ParseIntDefault(strings.TrimPrefix(data, "orgskip:"), -1)
+
+	state, err := h.fsm.GetState(ctx, userID)
+	if err != nil || state == nil || state.State != fsm.StateCompanySetup || state.Step != step {
+		return c.Respond(&tb.CallbackResponse{Text: "That question is no longer active.", ShowAlert: true})
+	}
+	if step < 0 || step >= len(companySetupFields) {
+		return c.Respond(&tb.CallbackResponse{Text: "That question is no longer active.", ShowAlert: true})
+	}
+	field := companySetupFields[step]
+	if field.required {
+		return c.Respond(&tb.CallbackResponse{Text: field.label + " is required.", ShowAlert: true})
+	}
+	if err := c.Respond(&tb.CallbackResponse{Text: "Skipped"}); err != nil {
+		return err
+	}
+
+	if field.key == "license_media" {
+		return h.finishCompanySetup(c, ctx, userID, state.Data["company_id"], state.Data["org_short"], "Licence will be missing from the profile.")
+	}
+	if state.Data["company_id"] == "" {
+		return c.Send("❌ " + field.label + " is required to create an organisation.")
+	}
+	if err := h.fsm.SetState(ctx, userID, fsm.StateCompanySetup, state.Data, step+1); err != nil {
+		return c.Send("❌ Could not save your progress: " + err.Error())
+	}
+	if step+1 >= len(companySetupFields) {
+		return h.finishCompanySetup(c, ctx, userID, state.Data["company_id"], state.Data["org_short"], "")
+	}
+	return c.Send(nextSetupQuestion(step+1), setupQuestionKeyboard(step+1), tb.ModeMarkdown)
 }
 
 // finishCompanySetup clears the session and shows what was recorded, so a
@@ -262,16 +440,16 @@ func (h *AdminHandler) finishCompanySetup(c tb.Context, ctx context.Context, use
 
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
-		tb.Btn{Text: "📦 Add products", Data: "choice:products:" + orgShort},
-		tb.Btn{Text: "📄 Upload licence", Data: "org:" + orgShort + ":lic"},
+		tb.Btn{Text: "📦 Products", Data: "orgp:" + orgShort},
+		tb.Btn{Text: "📄 Licence", Data: "org:" + orgShort + ":lic"},
 	)
 	inlineRow(markup,
-		tb.Btn{Text: "✏️ Edit details", Data: "choice:edit:"},
-		tb.Btn{Text: "👥 Contacts next", Data: "choice:contacts:"},
+		tb.Btn{Text: "✏️ Edit details", Data: "orge:" + orgShort + ":menu"},
+		tb.Btn{Text: "🏠 Dashboard", Data: dashHome},
 	)
 
 	header := "✅ *Company setup finished*" + formatNote(note)
-	return c.Send(header+"\n\n"+renderCompanyProfileSummary(profile), markup)
+	return c.Send(header+"\n\n"+renderCompanyProfileSummary(profile), markup, tb.ModeMarkdown)
 }
 
 func companySetupIntro(p *services.CompanyProfile) string {
@@ -281,7 +459,7 @@ func companySetupIntro(p *services.CompanyProfile) string {
 	return fmt.Sprintf(
 		"🏢 *Setting up %s*\nID: `%s`\n\n"+
 			"I will ask for %d details, one at a time.\n"+
-			"Send `-` to skip any question and `done` to stop early.\n"+
+			"Send `-` to skip an optional question and `done` to stop early once the required ones are in.\n"+
 			"Everything is saved as you answer, so nothing is lost if you stop.\n\n"+
 			"Already recorded: %d of %d.",
 		escapeMD(p.Name), services.ShortID(p.ID), total, filled, total,
@@ -290,8 +468,22 @@ func companySetupIntro(p *services.CompanyProfile) string {
 
 func nextSetupQuestion(step int) string {
 	f := companySetupFields[step]
-	return fmt.Sprintf("*%d/%d* — %s\n\nExample: `%s`\n\nSend `-` to skip or `done` to stop.",
-		step+1, len(companySetupFields), f.label, f.example)
+	if f.key == "license_media" {
+		return fmt.Sprintf("*%d/%d* — %s\n\nAttach a PDF, JPG or PNG of the licence.\n\nSend `-` to finish without it.",
+			step+1, len(companySetupFields), f.label)
+	}
+	hint := "Send `-` to skip or `done` to stop."
+	if f.required {
+		hint = "This answer is required."
+	}
+	if len(f.choice) > 0 {
+		hint = "Tap an option, or type it."
+		if !f.required {
+			hint += "\n\nSend `-` to skip or `done` to stop."
+		}
+	}
+	return fmt.Sprintf("*%d/%d* — %s\n\nExample: `%s`\n\n%s",
+		step+1, len(companySetupFields), f.label, f.example, hint)
 }
 
 func formatNote(note string) string {
@@ -312,17 +504,17 @@ func validateSetupField(f setupField, raw string) error {
 		if v == "" {
 			return fmt.Errorf("name cannot be empty")
 		}
-	case "email":
-		if !strings.Contains(v, "@") || strings.HasPrefix(v, "@") || strings.HasSuffix(v, "@") {
-			return fmt.Errorf("email %q does not look like an address", v)
+	case "org_type":
+		if !services.ValidOrgType(v) || strings.TrimSpace(v) == "" {
+			return fmt.Errorf("choose %s or %s", services.OrgTypeLabel(services.OrgTypeWholesale), services.OrgTypeLabel(services.OrgTypeImport))
 		}
-	case "website":
-		if !strings.HasPrefix(strings.ToLower(v), "http://") && !strings.HasPrefix(strings.ToLower(v), "https://") {
-			return fmt.Errorf("website must start with http:// or https://, got %q", v)
+	case "tin_number":
+		if len(v) > 40 {
+			return fmt.Errorf("TIN number is too long (max 40 characters)")
 		}
-	case "license_issued_at", "license_expires_at":
-		if _, err := services.ParseDate(v); err != nil {
-			return fmt.Errorf("%s must be YYYY-MM-DD, got %q", f.key, v)
+	case "phone":
+		if len(v) > 40 {
+			return fmt.Errorf("phone is too long (max 40 characters)")
 		}
 	}
 
@@ -349,13 +541,15 @@ func isSkipToken(s string) bool {
 }
 
 func countProfileFields(p *services.CompanyProfile) int {
-	vals := []string{p.Location, p.Address, p.Phone, p.Email, p.Website,
-		p.Description, p.LicenseNumber, p.LicenseType}
+	vals := []string{p.Name, p.OrgType, p.Address, p.Phone, p.TINNumber}
 	n := 0
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
 			n++
 		}
+	}
+	if p.LicenseMediaID != nil {
+		n++
 	}
 	return n
 }
@@ -363,17 +557,21 @@ func countProfileFields(p *services.CompanyProfile) int {
 // renderCompanyProfileSummary lists only what was actually recorded, so an empty
 // row reads as "still missing" rather than as a blank line.
 func renderCompanyProfileSummary(p *services.CompanyProfile) string {
+	licence := "_missing_"
+	if p.LicenseMediaID != nil && strings.TrimSpace(*p.LicenseMediaID) != "" {
+		licence = "attached"
+	}
+	orgType := services.OrgTypeLabel(p.OrgType)
+	if orgType == "" {
+		orgType = "_missing_"
+	}
+
 	rows := []struct{ label, value string }{
-		{"Location", p.Location},
+		{"Type", orgType},
+		{"TIN number", p.TINNumber},
 		{"Address", p.Address},
 		{"Phone", p.Phone},
-		{"Email", p.Email},
-		{"Website", p.Website},
-		{"Description", p.Description},
-		{"Licence no.", p.LicenseNumber},
-		{"Licence type", p.LicenseType},
-		{"Licence issued", services.FormatDatePtr(p.LicenseIssuedAt)},
-		{"Licence expires", services.FormatDatePtr(p.LicenseExpiresAt)},
+		{"Licence", licence},
 	}
 
 	var b strings.Builder
@@ -381,19 +579,13 @@ func renderCompanyProfileSummary(p *services.CompanyProfile) string {
 		v := strings.TrimSpace(r.value)
 		if v == "" {
 			v = "_missing_"
-		} else {
+		} else if v != "_missing_" && v != "attached" {
 			v = escapeMD(v)
 		}
 		fmt.Fprintf(&b, "%s: %s\n", r.label, v)
 	}
-	fmt.Fprintf(&b, "\nProducts: %d", p.ProductCount)
-	if p.LicenseExpiresAt != nil {
-		if days := daysUntil(*p.LicenseExpiresAt); days < 0 {
-			fmt.Fprintf(&b, "\n⚠️ Licence expired %d days ago", -days)
-		} else if days <= 60 {
-			fmt.Fprintf(&b, "\n⚠️ Licence expires in %d days", days)
-		}
-	}
+	fmt.Fprintf(&b, "\nProducts: %d · Contacts: %d · Campaigns: %d",
+		p.ProductCount, p.ContactCount, p.CampaignCount)
 	return b.String()
 }
 
@@ -412,6 +604,12 @@ func (h *AdminHandler) HandleText(c tb.Context) error {
 		return h.handleOrgSetupStep(c, c.Text())
 	case fsm.StateProductCreate:
 		return h.handleProductCreateStep(c, c.Text())
+	case fsm.StateProductImage:
+		return h.handleProductImageText(c, c.Text())
+	case fsm.StateOrgEditField:
+		return h.handleOrgEditFieldStep(c, ctx, c.Text())
+	case fsm.StateProductEditField:
+		return h.handleProductEditFieldStep(c, ctx, c.Text())
 	default:
 		return nil
 	}

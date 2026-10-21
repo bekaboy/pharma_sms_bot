@@ -25,14 +25,10 @@ func TestValidateSetupField(t *testing.T) {
 	bad := []struct {
 		key, value, wantErr string
 	}{
-		{"email", "not-an-email", "does not look like an address"},
-		{"email", "@acme.et", "does not look like an address"},
-		{"email", "info@", "does not look like an address"},
-		{"website", "acme.et", "must start with http"},
-		{"website", "ftp://acme.et", "must start with http"},
-		{"license_issued_at", "15/01/2025", ""}, // ParseDate accepts this
-		{"license_expires_at", "someday", "must be YYYY-MM-DD"},
-		{"license_expires_at", "2025-13-45", "must be YYYY-MM-DD"},
+		{"org_type", "retailer", "choose"},
+		{"org_type", "", "choose"},
+		{"name", "", "cannot be empty"},
+		{"tin_number", strings.Repeat("9", 41), "too long"},
 		{"phone", "call me maybe", ""}, // free text, accepted
 	}
 	for _, tc := range bad {
@@ -49,11 +45,10 @@ func TestValidateSetupField(t *testing.T) {
 	}
 
 	good := []struct{ key, value string }{
-		{"email", "info@acme.et"},
-		{"website", "https://acme.et"},
-		{"website", "HTTP://acme.et"},
-		{"license_issued_at", "2025-01-15"},
-		{"license_expires_at", "15/01/2027"},
+		{"org_type", "wholesale"},
+		{"org_type", "Import"},
+		{"tin_number", "1234567890"},
+		{"phone", "+251911234567"},
 		{"address", "Bole Sub City"},
 	}
 	for _, tc := range good {
@@ -122,6 +117,10 @@ func TestCompanySetupFieldsAreEditable(t *testing.T) {
 		editable[name] = true
 	}
 	for _, f := range companySetupFields {
+		if f.key == "license_media" {
+			// A pseudo-field: it is answered with a file, not a column write.
+			continue
+		}
 		if !editable[f.key] {
 			t.Errorf("company field %q is not in EditableCompanyFields; UpdateCompanyProfile would reject it", f.key)
 		}

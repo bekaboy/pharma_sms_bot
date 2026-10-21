@@ -21,6 +21,12 @@ func TestAdminCallbacksRequireAdmin(t *testing.T) {
 		cbProductList + ":0",
 		cbProductItem + ":p1",
 		"proddup:7",
+		"prodskip:1",
+		"prodjump:1",
+		"prodimg:skip",
+		"orgskip:1",
+		"admcancel",
+		"pend:12",
 	}
 	for _, data := range adminOnly {
 		route, ok := h.routeFor(data)

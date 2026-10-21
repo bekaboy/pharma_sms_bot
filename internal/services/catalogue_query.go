@@ -19,12 +19,24 @@ import (
 
 // CompanyQuery describes a page of organisations.
 type CompanyQuery struct {
-	// Search matches against name, location and invite_code.
+	// Search matches against name, address, TIN and invite_code.
 	Search string
 	// Status is one of CompanyPending/Active/Suspended, or "" for all.
 	Status string
-	Offset int
-	Limit  int
+	// IncludeSuspended shows deactivated organisations. The default list is
+	// active plus pending: a deactivated organisation is not what the operator
+	// is working on, and hundreds of them would push the live ones off the
+	// screen. The list offers a toggle that sets this.
+	IncludeSuspended bool
+	// ProfileIncomplete restricts the page to organisations whose guided
+	// setup was started but not finished. It backs Continue setup after a
+	// restart has cleared the Redis session.
+	ProfileIncomplete bool
+	// MissingLicense restricts the page to organisations with no licence
+	// document on file. It is the replacement for the old expiry report.
+	MissingLicense bool
+	Offset         int
+	Limit          int
 }
 
 // CompanySummary is a Company plus the counts and profile state a list row needs.
@@ -55,15 +67,27 @@ func (c *SupabaseClient) FindCompanies(ctx context.Context, q CompanyQuery) (Pag
 	if status := strings.TrimSpace(q.Status); status != "" {
 		args = append(args, status)
 		where = append(where, fmt.Sprintf("c.status = $%d", len(args)))
+	} else if !q.IncludeSuspended {
+		where = append(where, "c.status <> 'suspended'")
 	}
 
 	// Trigram-indexed (migration 007), so this stays an index lookup rather
-	// than a scan as the table grows.
+	// than a scan as the table grows. Address and TIN are searched too: an
+	// operator often has the TIN on a permit rather than the trading name.
 	if search := strings.TrimSpace(q.Search); search != "" {
 		args = append(args, "%"+escapeLike(search)+"%")
 		where = append(where, fmt.Sprintf(
-			"(c.name ILIKE $%d ESCAPE '\\' OR c.location ILIKE $%d ESCAPE '\\' OR c.invite_code ILIKE $%d ESCAPE '\\')",
-			len(args), len(args), len(args)))
+			"(c.name ILIKE $%d ESCAPE '\\'"+
+				" OR c.address ILIKE $%d ESCAPE '\\' OR c.tin_number ILIKE $%d ESCAPE '\\'"+
+				" OR c.invite_code ILIKE $%d ESCAPE '\\')",
+			len(args), len(args), len(args), len(args)))
+	}
+
+	if q.ProfileIncomplete {
+		where = append(where, "NOT COALESCE(c.profile_complete, false)")
+	}
+	if q.MissingLicense {
+		where = append(where, "NOT EXISTS (SELECT 1 FROM media m WHERE m.company_id = c.id AND m.kind IN ('license','certificate'))")
 	}
 
 	clause := strings.Join(where, " AND ")
@@ -87,7 +111,7 @@ func (c *SupabaseClient) FindCompanies(ctx context.Context, q CompanyQuery) (Pag
 		       (SELECT count(*) FROM buyers   b  WHERE b.company_id = c.id AND b.opt_in)
 		  FROM companies c
 		 WHERE ` + clause + `
-		 ORDER BY c.created_at DESC, c.id
+		 ORDER BY lower(c.name), c.id
 		 LIMIT $` + fmt.Sprint(len(args)-1) + ` OFFSET $` + fmt.Sprint(len(args))
 
 	rows, err := c.pool.Query(ctx, query, args...)
@@ -146,22 +170,13 @@ type OrgStats struct {
 	Medicines       int
 	Contacts        int
 	Licenses        int
-	ExpiringSoon    int
 	Campaigns       int
 	Delivered       int
 	MissingImage    int
 }
 
 // GetOrgStats computes the dashboard in a single round trip.
-//
-// ExpiringSoon counts licences expiring within licenceExpiryWindow days, which
-// is the figure the operator actually acts on: a distributor whose import
-// permit lapses stops being a customer.
-func (c *SupabaseClient) GetOrgStats(ctx context.Context, licenceExpiryWindow int) (*OrgStats, error) {
-	if licenceExpiryWindow <= 0 {
-		licenceExpiryWindow = 90
-	}
-
+func (c *SupabaseClient) GetOrgStats(ctx context.Context) (*OrgStats, error) {
 	var s OrgStats
 	err := c.pool.QueryRow(ctx, `
 		SELECT
@@ -170,76 +185,15 @@ func (c *SupabaseClient) GetOrgStats(ctx context.Context, licenceExpiryWindow in
 		  (SELECT count(*) FROM medicines),
 		  (SELECT count(*) FROM buyers WHERE opt_in),
 		  (SELECT count(*) FROM media WHERE kind IN ('license','certificate')),
-		  (SELECT count(*) FROM companies
-		     WHERE deleted_at IS NULL AND license_expires_at IS NOT NULL
-		       AND license_expires_at <= current_date + $1::int),
 		  (SELECT count(*) FROM campaigns),
 		  (SELECT count(*) FROM campaign_messages WHERE status = 'delivered'),
 		  (SELECT count(*) FROM medicines WHERE image_media_id IS NULL)
-	`, licenceExpiryWindow).Scan(&s.Companies, &s.CompaniesActive, &s.Medicines,
-		&s.Contacts, &s.Licenses, &s.ExpiringSoon, &s.Campaigns, &s.Delivered, &s.MissingImage)
+	`).Scan(&s.Companies, &s.CompaniesActive, &s.Medicines,
+		&s.Contacts, &s.Licenses, &s.Campaigns, &s.Delivered, &s.MissingImage)
 	if err != nil {
 		return nil, err
 	}
 	return &s, nil
-}
-
-// LicenceExpiry is one organisation's licence with the days remaining, for the
-// /licenses report.
-type LicenceExpiry struct {
-	CompanyID   string
-	CompanyName string
-	Number      string
-	ExpiresAt   time.Time
-	DaysLeft    int
-}
-
-// ExpiringLicences returns organisations whose licence expires within days,
-// soonest first. Organisation rows without a licence are included with a zero
-// expiry because a missing permit is the most urgent gap of all.
-func (c *SupabaseClient) ExpiringLicences(ctx context.Context, days, offset, limit int) (Page[LicenceExpiry], error) {
-	offset, limit = NormalizePage(offset, limit)
-	if days <= 0 {
-		days = 90
-	}
-
-	clause := `(co.deleted_at IS NULL AND co.license_expires_at IS NOT NULL
-	            AND co.license_expires_at <= current_date + $1::int)`
-	var total int
-	if err := c.pool.QueryRow(ctx,
-		`SELECT count(*) FROM companies co WHERE `+clause, days,
-	).Scan(&total); err != nil {
-		return Page[LicenceExpiry]{}, err
-	}
-	if total == 0 {
-		return NewPage([]LicenceExpiry{}, 0, offset, limit), nil
-	}
-
-	rows, err := c.pool.Query(ctx, `
-		SELECT co.id, co.name, co.license_number, co.license_expires_at,
-		       (co.license_expires_at - current_date)::int
-		  FROM companies co
-		 WHERE `+clause+`
-		 ORDER BY co.license_expires_at ASC
-		 LIMIT $2 OFFSET $3
-	`, days, limit, offset)
-	if err != nil {
-		return Page[LicenceExpiry]{}, err
-	}
-	defer rows.Close()
-
-	out := []LicenceExpiry{}
-	for rows.Next() {
-		var l LicenceExpiry
-		if err := rows.Scan(&l.CompanyID, &l.CompanyName, &l.Number, &l.ExpiresAt, &l.DaysLeft); err != nil {
-			return Page[LicenceExpiry]{}, err
-		}
-		out = append(out, l)
-	}
-	if err := rows.Err(); err != nil {
-		return Page[LicenceExpiry]{}, err
-	}
-	return NewPage(out, total, offset, limit), nil
 }
 
 // escapeLike neutralises the LIKE metacharacters in user input. The search term

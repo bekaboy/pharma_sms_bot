@@ -118,7 +118,7 @@ func (h *AdminHandler) templateFollowUp(c tb.Context, kind templateKind) string 
 	inlineRow(markup, row...)
 
 	if kind == templateProducts {
-		msg += fmt.Sprintf("\n\nOnly `name` is required. Add %s to send them to customers.", noun)
+		msg += fmt.Sprintf("\n\nA row needs a generic name, an equipment name or a brand. Add %s to send them to customers.", noun)
 	} else {
 		msg += "\n\nOnly `phone_number` is required, with the country code."
 		msg += "\nConsent is never changed by a file: a contact who opted out stays opted out."
@@ -140,7 +140,7 @@ func (h *AdminHandler) handleTemplateHelpCallback(c tb.Context, data string) err
 	}
 
 	cols := services.ProductTemplateColumns
-	title := "📦 *Products — columns*\nOnly `name` is required.\n"
+	title := "📦 *Products — columns*\nA row needs a generic name, an equipment name or a brand.\n"
 	if kind == templateContacts {
 		cols = services.ContactTemplateColumns
 		title = "👥 *Contacts — columns*\nOnly `phone_number` is required.\n"
@@ -187,7 +187,7 @@ func (h *AdminHandler) handleTemplateCommand(c tb.Context) error {
 // bytes. A byte slice cuts a multi-byte name mid-character and leaves a
 // replacement character in the button text.
 func truncateLabel(s string) string {
-	const limit = 18
+	const limit = 48
 	r := []rune(s)
 	if len(r) <= limit {
 		return s

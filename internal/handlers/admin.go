@@ -32,6 +32,16 @@ type AdminHandler struct {
 	cfg config.Config
 	// telegram is the direct-message sender.
 	telegram *services.TelegramSender
+	// buyers renders the wholesaler menu after a self-link. Optional: without it
+	// the link still succeeds and the contact gets the static confirmation.
+	buyers *BuyerHandler
+}
+
+// WithBuyerHandler lets the self-link flow continue straight into the
+// wholesaler menu instead of asking the contact to send /start again.
+func (h *AdminHandler) WithBuyerHandler(buyers *BuyerHandler) *AdminHandler {
+	h.buyers = buyers
+	return h
 }
 
 func NewAdminHandler(bot *tb.Bot, supabase *services.SupabaseClient, manager *fsm.Manager, az *authz.Authorizer, r2 *services.R2Client, cfg config.Config, telegram *services.TelegramSender) *AdminHandler {
@@ -70,6 +80,7 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/staff/add", g(h.handleStaffAdd))
 	h.bot.Handle("/staff/remove", g(h.handleStaffRemove))
 	h.bot.Handle("/staff/role", g(h.handleStaffRole))
+	h.bot.Handle("/channel", g(h.handleChannelCommand))
 }
 
 // args returns the words after the command, e.g. /org approve CODE -> ["approve","CODE"]

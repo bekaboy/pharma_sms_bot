@@ -463,6 +463,9 @@ func (h *PromoterHandler) pacing() services.SenderConfig {
 		PauseFor:   time.Duration(h.cfg.QueuePauseSecs) * time.Second,
 		DailyMax:   h.cfg.DailyMax,
 		MaxRetries: 3,
+		// The cooldown is a sender setting, not a composer one: it must be the
+		// same whether a campaign was started from the bot or by the worker.
+		InviteCooldown: h.cfg.InviteCooldown(),
 	}
 	if cfg.PerSecond <= 0 {
 		cfg.PerSecond = 2
@@ -483,7 +486,8 @@ func (h *PromoterHandler) pacing() services.SenderConfig {
 // direct-message sender so a campaign targeting Telegram can use it.
 func (h *PromoterHandler) newSender() *services.CampaignSender {
 	return services.NewCampaignSender(h.supabase, h.httpsms, h.pacing()).
-		WithTelegram(h.telegram, h.r2)
+		WithTelegram(h.telegram, h.r2).
+		WithSelfLink(services.SelfLinkURL(h.cfg.TelegramBotUsername))
 }
 
 func (h *PromoterHandler) handleCampaigns(c tb.Context) error {
@@ -578,7 +582,7 @@ func (h *PromoterHandler) handleStats(c tb.Context) error {
 	// ListMedicines and CountBuyers in turn, which meant loading every medicine
 	// in the entire system purely to count them -- two round trips per
 	// organisation, hundreds of them, all to produce four numbers.
-	stats, err := h.supabase.GetOrgStats(ctx, 90)
+	stats, err := h.supabase.GetOrgStats(ctx)
 	if err != nil {
 		return c.Send("Error loading stats.")
 	}
@@ -591,16 +595,13 @@ func (h *PromoterHandler) handleStats(c tb.Context) error {
 			"Licences on file: %d",
 		stats.Companies, stats.CompaniesActive, stats.Medicines, stats.Contacts, stats.Licenses)
 
-	if stats.ExpiringSoon > 0 {
-		msg += fmt.Sprintf("\n\n⚠️ *%d* licence(s) expire within 90 days.", stats.ExpiringSoon)
-	}
 	if stats.MissingImage > 0 {
-		msg += fmt.Sprintf("\n📷 %d product(s) still have no photo.", stats.MissingImage)
+		msg += fmt.Sprintf("\n📷 %d product(s) still have no image.", stats.MissingImage)
 	}
 	if stats.Delivered > 0 {
 		msg += fmt.Sprintf("\n📨 %d message(s) delivered.", stats.Delivered)
 	}
-	return c.Send(msg, keyboards.PromoterMenu())
+	return c.Send(msg, keyboards.PromoterMenu(), tb.ModeMarkdown)
 }
 
 // handleBroadcast dispatches a campaign's queued recipients with pacing, a

@@ -276,6 +276,46 @@ func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone str
 	return cancelled, nil
 }
 
+// SetBuyerTelegramOptIn records the Telegram half of a contact's consent.
+//
+// It is separate from SetBuyerOptIn because the two channels are independent:
+// a contact may stop Telegram messages and still want SMS, or the reverse. A
+// Telegram STOP only cancels Telegram delivery; the SMS path is unaffected.
+func (c *SupabaseClient) SetBuyerTelegramOptIn(ctx context.Context, companyID, phone string, optIn bool) error {
+	tag, err := c.pool.Exec(ctx,
+		`UPDATE buyers SET telegram_opt_in = $3 WHERE company_id = $1 AND phone_number = $2`,
+		companyID, phone, optIn)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// FindBuyerByChatID resolves the contact behind a Telegram chat. It returns nil
+// (not an error) when the chat is not linked to a contact.
+func (c *SupabaseClient) FindBuyerByChatID(ctx context.Context, chatID int64) (*Buyer, error) {
+	if chatID == 0 {
+		return nil, nil
+	}
+	var b Buyer
+	err := c.pool.QueryRow(ctx, `
+		SELECT `+buyerColumns+`
+		  FROM buyers
+		 WHERE telegram_chat_id = $1
+		 LIMIT 1
+	`, chatID).Scan(buyerScanDest(&b)...)
+	if errors.Is(err, errNoRowsSentinel) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
 // CancelQueuedForPhone closes every recipient still waiting to be sent for one
 // contact of an organisation. It returns how many were cancelled.
 func (c *SupabaseClient) CancelQueuedForPhone(ctx context.Context, companyID, phone string) (int, error) {

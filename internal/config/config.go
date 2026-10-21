@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -35,8 +36,27 @@ type Config struct {
 	// TelegramDailyMax caps outbound direct messages per UTC day. The pacer
 	// stops a burst; this stops a run. A default is set because zero means
 	// unlimited, and an accidental zero would put the account at risk.
-	TelegramDailyMax int    `mapstructure:"TELEGRAM_DAILY_MAX"`
-	AdminIDs         string `mapstructure:"ADMIN_TELEGRAM_IDS"`
+	TelegramDailyMax int `mapstructure:"TELEGRAM_DAILY_MAX"`
+	// TelegramBotUsername is the bot's @name (without the @). It is what turns
+	// a phone number into a t.me deep link, so without it SMS invites are
+	// disabled rather than built from a guessed URL.
+	TelegramBotUsername string `mapstructure:"TELEGRAM_BOT_USERNAME"`
+	// TelegramInviteCooldownDays is how long the same contact is left alone
+	// before another Telegram invite is appended to an SMS. Zero falls back to
+	// the 30-day default; a negative value disables invites entirely.
+	TelegramInviteCooldownDays int `mapstructure:"TELEGRAM_INVITE_COOLDOWN_DAYS"`
+	// TelegramChannelID is the numeric id (-100...) of the channel the bot may
+	// post to. A @username is deliberately not accepted: its owner can rename
+	// it, which would silently retarget every future post.
+	TelegramChannelID int64 `mapstructure:"TELEGRAM_CHANNEL_ID"`
+	// ChannelPostingEnabled gates the /channel surface until the bot has been
+	// added to a channel as an administrator and the post path has been tested.
+	ChannelPostingEnabled bool `mapstructure:"CHANNEL_POSTING_ENABLED"`
+	// SenderOrgID is the organisation that owns campaigns and channel posts.
+	// Empty falls back to the oldest active organisation, which is the single
+	// operator-owned organisation on a fresh install.
+	SenderOrgID string `mapstructure:"SENDER_ORG_ID"`
+	AdminIDs    string `mapstructure:"ADMIN_TELEGRAM_IDS"`
 	// EventsQueueUserID is the httpSMS api user the bot authenticates as.
 	EventsQueueUserID string `mapstructure:"EVENTS_QUEUE_USER_ID"`
 	R2AccountID       string `mapstructure:"R2_ACCOUNT_ID"`
@@ -92,6 +112,11 @@ func Load() (*Config, error) {
 		"PORT_API",
 		"INBOUND_SIGNING_KEY",
 		"TELEGRAM_DAILY_MAX",
+		"TELEGRAM_BOT_USERNAME",
+		"TELEGRAM_INVITE_COOLDOWN_DAYS",
+		"TELEGRAM_CHANNEL_ID",
+		"CHANNEL_POSTING_ENABLED",
+		"SENDER_ORG_ID",
 		"PORT_BOT",
 		"PORT_WEB",
 		"HOST_BOT",
@@ -122,6 +147,11 @@ func Load() (*Config, error) {
 	v.SetDefault("SMS_DAILY_MAX", 5000)
 	v.SetDefault("SMS_QUEUE_WORKERS", 1)
 	v.SetDefault("TELEGRAM_DAILY_MAX", 3000)
+	v.SetDefault("TELEGRAM_BOT_USERNAME", "")
+	v.SetDefault("TELEGRAM_INVITE_COOLDOWN_DAYS", 30)
+	v.SetDefault("TELEGRAM_CHANNEL_ID", 0)
+	v.SetDefault("CHANNEL_POSTING_ENABLED", false)
+	v.SetDefault("SENDER_ORG_ID", "")
 
 	if err := v.ReadInConfig(); err != nil {
 		// A missing or unreadable .env is not fatal on its own: AutomaticEnv
@@ -151,6 +181,21 @@ func Load() (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// InviteCooldown is how long before the same contact may be invited to
+// Telegram again. A negative configured value disables invites; zero means the
+// default 30 days, because an accidental zero should not turn every SMS into an
+// invite.
+func (c *Config) InviteCooldown() time.Duration {
+	if c.TelegramInviteCooldownDays < 0 {
+		return 0
+	}
+	days := c.TelegramInviteCooldownDays
+	if days == 0 {
+		days = 30
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // PromoterAllowlist returns the Telegram user IDs permitted to run promoter

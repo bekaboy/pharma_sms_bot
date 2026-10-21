@@ -36,7 +36,7 @@ func (h *AdminHandler) handleImportHelp(c tb.Context) error {
 			"Download a template, fill it in, and send the file back here. " +
 			"Everything is shown to you before a single row is written.\n\n" +
 			"You can also attach a file straight away.\n\n" +
-			"*Only `name` is required for products, `phone_number` for contacts.*\n\n" +
+			"*A product needs a generic name, an equipment name or a brand. Contacts need `phone_number`.*\n\n" +
 			"Consent is never changed by a file: a contact who opted out stays opted out.",
 		Markup: importHelpMarkup(),
 	}.Send(c)
@@ -111,8 +111,8 @@ func (h *AdminHandler) stageAttachment(c tb.Context, ctx context.Context, compan
 		return h.stageContacts(c, ctx, company, fileName, payload)
 	default:
 		return c.Send("❌ I could not tell whether this is a product catalogue or a contact list.\n\n" +
-			"A catalogue needs a `name` column plus a price, stock or expiry. " +
-			"A contact list needs `phone_number`.")
+			"A catalogue needs a generic name, equipment name or brand column, " +
+			"plus a price, stock or expiry. A contact list needs `phone_number`.")
 	}
 }
 

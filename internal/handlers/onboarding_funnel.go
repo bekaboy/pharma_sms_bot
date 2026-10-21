@@ -78,7 +78,7 @@ func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
 		if err := respond(); err != nil {
 			return err
 		}
-		return h.startProductCreate(c, arg, "")
+		return h.startProductCreate(c, arg)
 
 	case "review":
 		if err := respond(); err != nil {
@@ -285,14 +285,8 @@ func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) erro
 	}
 	fmt.Fprintf(&b, "\nContacts: %d", profile.ContactCount)
 
-	if profile.LicenseNumber == "" {
-		b.WriteString("\n\n⚠️ No licence recorded. Campaigns stay paused until one is added.")
-	} else if profile.LicenseExpiresAt != nil {
-		if days := daysUntil(*profile.LicenseExpiresAt); days < 0 {
-			fmt.Fprintf(&b, "\n\n⚠️ Licence expired %d days ago.", -days)
-		} else if days <= 60 {
-			fmt.Fprintf(&b, "\n\n⚠️ Licence expires in %d days.", days)
-		}
+	if profile.LicenseMediaID == nil || strings.TrimSpace(*profile.LicenseMediaID) == "" {
+		b.WriteString("\n\n⚠️ No licence document on file. Campaigns stay paused until one is added.")
 	}
 
 	markup := &tb.ReplyMarkup{}

@@ -265,3 +265,75 @@ func TestSummaryReportsRejections(t *testing.T) {
 		t.Errorf("summary should name the failing column, got: %s", out)
 	}
 }
+
+// Equipment rows are identified by equipment_name, and packaging and bulk
+// columns are parsed alongside the medicine fields.
+func TestMedicinesParsesEquipmentAndPackaging(t *testing.T) {
+	csv := "number,generic_name,equipment_name,brand,dosage_form,strength,equipment_info,expiry,manufactured_country,price,bulk_price,bulk_min_qty,units_per_box,boxes_per_carton\n" +
+		"1,Paracetamol,,Panadol,tablet,500mg,,2027-06-30,India,12.50,110.00,20,20,10\n" +
+		"2,,Digital thermometer,AccuMed,,,Non-contact infrared,2029-12-31,China,850,780,10,1,20\n"
+
+	res, err := Medicines(csv)
+	if err != nil {
+		t.Fatalf("Medicines: %v", err)
+	}
+	if len(res.Rows) != 2 {
+		t.Fatalf("got %d rows (%v)", len(res.Rows), res.Rejected)
+	}
+
+	medicine := res.Rows[0]
+	if medicine.ProductType != services.ProductTypeMedicine {
+		t.Errorf("row 1 type = %q", medicine.ProductType)
+	}
+	if medicine.Name != "Paracetamol 500mg" {
+		t.Errorf("row 1 name = %q", medicine.Name)
+	}
+	if medicine.BulkPrice != 110 || medicine.BulkMinQty != 20 ||
+		medicine.UnitsPerBox != 20 || medicine.BoxesPerCarton != 10 {
+		t.Errorf("row 1 packaging = %+v", medicine)
+	}
+	if medicine.OriginCountry != "India" {
+		t.Errorf("row 1 origin = %q", medicine.OriginCountry)
+	}
+
+	equipment := res.Rows[1]
+	if equipment.ProductType != services.ProductTypeEquipment {
+		t.Errorf("row 2 type = %q, want equipment", equipment.ProductType)
+	}
+	if equipment.Name != "Digital thermometer" {
+		t.Errorf("row 2 name = %q", equipment.Name)
+	}
+	if equipment.EquipmentInfo != "Non-contact infrared" || equipment.OriginCountry != "China" {
+		t.Errorf("row 2 equipment fields = %+v", equipment)
+	}
+}
+
+// An explicit product_type wins over inference, including on a medicine row
+// that happens to carry an equipment name.
+func TestMedicinesHonoursExplicitProductType(t *testing.T) {
+	csv := "product_type,generic_name,equipment_name,price\n" +
+		"equipment,Paracetamol,Thermometer,100\n" +
+		"medicine,Paracetamol,Thermometer,100\n"
+
+	res, err := Medicines(csv)
+	if err != nil {
+		t.Fatalf("Medicines: %v", err)
+	}
+	if len(res.Rows) != 2 {
+		t.Fatalf("got %d rows (%v)", len(res.Rows), res.Rejected)
+	}
+	if res.Rows[0].ProductType != services.ProductTypeEquipment {
+		t.Errorf("row 1 type = %q", res.Rows[0].ProductType)
+	}
+	if res.Rows[1].ProductType != services.ProductTypeMedicine {
+		t.Errorf("row 2 type = %q", res.Rows[1].ProductType)
+	}
+}
+
+// A row with only an equipment name is a catalogue row, not a contact list.
+func TestLooksLikeMedicinesAcceptsEquipment(t *testing.T) {
+	header := []string{"equipment_name", "equipment_info", "price", "units_per_box"}
+	if !LooksLikeMedicines(header) {
+		t.Error("an equipment catalogue was not recognised as products")
+	}
+}

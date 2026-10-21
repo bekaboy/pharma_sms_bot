@@ -15,14 +15,18 @@ type CallbackHandler struct {
 	supabase *services.SupabaseClient
 	fsm      *fsm.Manager
 	admin    *AdminHandler
+	// buyers owns the public b: namespace. Optional in tests that only exercise
+	// the operator routes.
+	buyers *BuyerHandler
 }
 
-func NewCallbackHandler(bot *tb.Bot, supabase *services.SupabaseClient, fsm *fsm.Manager, admin *AdminHandler) *CallbackHandler {
+func NewCallbackHandler(bot *tb.Bot, supabase *services.SupabaseClient, fsm *fsm.Manager, admin *AdminHandler, buyers *BuyerHandler) *CallbackHandler {
 	return &CallbackHandler{
 		bot:      bot,
 		supabase: supabase,
 		fsm:      fsm,
 		admin:    admin,
+		buyers:   buyers,
 	}
 }
 
@@ -49,8 +53,44 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 	// telebot stores handlers in a map keyed by event name, so tb.OnCallback has
 	// exactly one handler and every callback must be dispatched from here. The
 	// admin views own the organisation callbacks.
-	case strings.HasPrefix(data, "orgs:"), strings.HasPrefix(data, "org:"):
+	case strings.HasPrefix(data, "orgs:"), strings.HasPrefix(data, "org:"),
+		strings.HasPrefix(data, "orge:"), strings.HasPrefix(data, "orgd:"):
 		return callbackRoute{admin: true, handler: h.admin.handleOrgCallback}, true
+	case strings.HasPrefix(data, "orgt:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOrgTypeCallback}, true
+	case strings.HasPrefix(data, "orgskip:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOrgSetupSkipCallback}, true
+	case data == cbAdminCancel:
+		return callbackRoute{admin: true, handler: func(c tb.Context, _ string) error {
+			return h.admin.handleDashboardCell(c, cbAdminCancel)
+		}}, true
+	case strings.HasPrefix(data, "orgp:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOrgProductsCallback}, true
+	case strings.HasPrefix(data, "orgpc:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOrgProductCreateCallback}, true
+	case strings.HasPrefix(data, "orgr:"):
+		return callbackRoute{admin: true, handler: h.admin.handleApprovalReviewCallback}, true
+	case strings.HasPrefix(data, "pend:"):
+		return callbackRoute{admin: true, handler: func(c tb.Context, d string) error {
+			offset := services.ParseIntDefault(strings.TrimPrefix(d, "pend:"), 0)
+			if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+				return err
+			}
+			return h.admin.renderPendingPage(c, context.Background(), "", offset)
+		}}, true
+	case strings.HasPrefix(data, "prde:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductEditCallback}, true
+	case strings.HasPrefix(data, "prdd:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductDeleteCallback}, true
+	case strings.HasPrefix(data, "ptype:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductTypeCallback}, true
+	case strings.HasPrefix(data, "b:"):
+		// Public: the wholesaler pressing their own menu buttons. The buyer is
+		// resolved from the chat id inside the handler, never from this payload.
+		if h.buyers == nil {
+			return callbackRoute{}, false
+		}
+		return callbackRoute{handler: h.buyers.HandleCallback}, true
 	case strings.HasPrefix(data, services.CallbackLead+":"):
 		// Not gated: this is the button the recipient presses, and they are by
 		// definition not an operator.
@@ -62,6 +102,8 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 	// templates, and the product builder's own buttons. All operator-only.
 	case strings.HasPrefix(data, "dash:"):
 		return callbackRoute{admin: true, handler: h.admin.handleDashboardCell}, true
+	case strings.HasPrefix(data, "chn:"):
+		return callbackRoute{admin: true, handler: h.admin.handleChannelCallback}, true
 	case strings.HasPrefix(data, "appr:"), strings.HasPrefix(data, "rej:"):
 		return callbackRoute{admin: true, handler: h.admin.handleApprovalCallback}, true
 	case strings.HasPrefix(data, "staff:"):
@@ -78,6 +120,14 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleProductNewCallback}, true
 	case strings.HasPrefix(data, "prodform:"):
 		return callbackRoute{admin: true, handler: h.admin.handleDosageFormCallback}, true
+	case strings.HasPrefix(data, "prodskip:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductSkipCallback}, true
+	case strings.HasPrefix(data, "prodjump:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductJumpCallback}, true
+	case strings.HasPrefix(data, "prodimg:"):
+		return callbackRoute{admin: true, handler: func(c tb.Context, _ string) error {
+			return h.admin.handleProductImageSkipCallback(c)
+		}}, true
 	case strings.HasPrefix(data, cbProductList+":"),
 		strings.HasPrefix(data, cbProductItem+":"),
 		strings.HasPrefix(data, "proddup:"):

@@ -48,10 +48,10 @@ func (h *AdminHandler) handleProductCallback(c tb.Context, data string) error {
 		}
 
 		var sb strings.Builder
-		fmt.Fprintf(&sb, "🖼 *Products still missing a photo* — %s\n\n", page.Range())
+		fmt.Fprintf(&sb, "🖼 *Products still missing an image* — %s\n\n", page.Range())
 		for _, p := range page.Items {
 			fmt.Fprintf(&sb, "*%s*\n   %s\n   `%s`\n\n",
-				productLabel(p), p.CompanyName, services.ShortID(p.ID))
+				productLabel(p), escapeMD(p.CompanyName), services.ShortID(p.ID))
 		}
 		markup := &tb.ReplyMarkup{}
 		if page.HasPrev() || page.HasNext() {
@@ -64,7 +64,7 @@ func (h *AdminHandler) handleProductCallback(c tb.Context, data string) error {
 			}
 			inlineRow(markup, nav...)
 		}
-		return SendChunked(c, sb.String(), markup)
+		return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 
 	case strings.HasPrefix(data, cbProductItem+":"):
 		return h.handleProductItemCallback(c, data, ctx)
@@ -89,33 +89,24 @@ func (h *AdminHandler) handleProductItemCallback(c tb.Context, data string, ctx 
 		return c.Respond(&tb.CallbackResponse{Text: "Lookup failed", ShowAlert: true})
 	}
 
-	ref := services.ShortID(product.ID)
-
 	switch action {
 	case "edit":
-		if err := c.Respond(&tb.CallbackResponse{Text: "Editing " + product.Name}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("✏️ *Editing %s*\n\n"+
-			"`/product %s set <field> <value>`\n\nFields: `%s`",
-			productLabel(*product), ref, strings.Join(services.EditableProductFields(), "`, `")))
+		return h.showProductEditMenu(c, product)
 
 	case "img":
-		if err := c.Respond(&tb.CallbackResponse{Text: "Photo for " + product.Name}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("🖼 *Photo — %s*\n\n"+
-			"Attach the image to the next message, or send a file named after the "+
-			"product. Uploads land with the media step; until then the product stays "+
-			"in `/product dup`.", productLabel(*product)))
+		return h.showProductPhotoPrompt(c, product)
 
 	case "del":
-		// Two-step. A single stray tap must not destroy a catalogue row.
-		if err := c.Respond(&tb.CallbackResponse{Text: "Confirm delete", ShowAlert: true}); err != nil {
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return c.Send(fmt.Sprintf("🗑 Delete *%s* from %s?\n\nSend `/product %s del` to confirm.",
-			productLabel(*product), product.CompanyName, ref), tb.ModeMarkdown)
+		return h.confirmProductDelete(c, product)
 
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})

@@ -308,6 +308,95 @@ func (c *SupabaseClient) SoftDeleteCompany(ctx context.Context, companyID string
 	return nil
 }
 
+// HardDeleteCompany removes an organisation and every row that references it.
+//
+// The delete is a real DELETE rather than the soft delete, because the operator
+// asked for the organisation to disappear from the bot and the database. The
+// foreign keys into companies are ON DELETE CASCADE, so products, contacts,
+// media rows, templates and inbound events go with it.
+//
+// Campaign history is deleted with the organisation. The caller is responsible
+// for warning the operator before reaching this point; the transaction and row
+// lock keep the delete consistent with anything being created at the same time.
+func (c *SupabaseClient) HardDeleteCompany(ctx context.Context, companyID string, byAdmin int64) error {
+	tx, err := c.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var name string
+	err = tx.QueryRow(ctx, `
+		SELECT co.name
+		  FROM companies co
+		 WHERE co.id = $1 AND co.deleted_at IS NULL
+		 FOR UPDATE
+	`, companyID).Scan(&name)
+	if errors.Is(err, errNoRowsSentinel) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM companies WHERE id = $1`, companyID); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	c.audit(ctx, byAdmin, "company.hard_delete", "companies", companyID, map[string]any{
+		"name": name,
+	})
+	return nil
+}
+
+// CompanyMediaKeys returns the object-store keys belonging to an organisation,
+// so they can be removed from R2 when the organisation is hard-deleted. Media
+// rows cascade with the organisation; without this the files themselves would be
+// orphaned in the bucket forever.
+func (c *SupabaseClient) CompanyMediaKeys(ctx context.Context, companyID string) ([]string, error) {
+	rows, err := c.pool.Query(ctx, `
+		SELECT object_key FROM media WHERE company_id = $1
+	`, companyID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out = append(out, key)
+	}
+	return out, rows.Err()
+}
+
+// ProductMediaKeys returns the object-store keys for one product's image, so a
+// hard delete can remove the file as well as the row.
+func (c *SupabaseClient) ProductMediaKeys(ctx context.Context, productID string) ([]string, error) {
+	rows, err := c.pool.Query(ctx, `
+		SELECT object_key FROM media WHERE owner_type = 'medicine' AND owner_id = $1
+	`, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		out = append(out, key)
+	}
+	return out, rows.Err()
+}
+
 // CountCompaniesByStatus powers the admin dashboard.
 func (c *SupabaseClient) CountCompaniesByStatus(ctx context.Context) (map[string]int, error) {
 	rows, err := c.pool.Query(ctx, `

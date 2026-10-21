@@ -62,23 +62,27 @@ type RecipientRoute struct {
 	TelegramChatID int64
 	// PhotoURL is the product image for a Telegram message, empty otherwise.
 	PhotoURL string
+	// InviteEligible means the contact can be reached by SMS and has no linked
+	// Telegram account. The sender fills InviteLink for these recipients only.
+	InviteEligible bool
+	// InviteLink is the t.me deep link appended to an SMS. It is built by the
+	// sender because only it knows the bot's username.
+	InviteLink string
 }
 
 // RouteRecipients maps claimed campaign recipients onto channels.
 //
-// The Telegram chat ids are loaded in one query for the whole batch rather than
-// per recipient: a campaign of five thousand recipients is a few hundred
-// contacts, and a query per recipient would be thousands of round trips.
-func (c *SupabaseClient) RouteRecipients(ctx context.Context, campaignID, companyID, channel string, recipients []CampaignMessage) (map[string]RecipientRoute, error) {
+// The Telegram chat ids and invite history are loaded in one query for the whole
+// batch rather than per recipient: a campaign of five thousand recipients is a
+// few hundred contacts, and a query per recipient would be thousands of round
+// trips.
+//
+// An SMS recipient with no linked Telegram account is marked InviteEligible when
+// it has consented to SMS and has not been invited since inviteCutoff. A zero
+// cutoff means the contact has never been invited or the cooldown is disabled.
+func (c *SupabaseClient) RouteRecipients(ctx context.Context, campaignID, companyID, channel string, recipients []CampaignMessage, inviteCutoff time.Time) (map[string]RecipientRoute, error) {
 	routes := map[string]RecipientRoute{}
 	if len(recipients) == 0 {
-		return routes, nil
-	}
-
-	if channel == ChannelSMS {
-		for i := range recipients {
-			routes[recipients[i].PhoneNumber] = RecipientRoute{Channel: ChannelSMS}
-		}
 		return routes, nil
 	}
 
@@ -94,12 +98,15 @@ func (c *SupabaseClient) RouteRecipients(ctx context.Context, campaignID, compan
 	}
 
 	chatByBuyer := map[string]int64{}
+	inviteByBuyer := map[string]bool{}
 	if len(buyerIDs) > 0 {
+		// Every row is read, not only linked ones: an invite is for exactly the
+		// contacts that are not linked yet.
 		rows, err := c.pool.Query(ctx, `
-			SELECT id::text, COALESCE(telegram_chat_id, 0)
+			SELECT id::text, COALESCE(telegram_chat_id, 0),
+			       telegram_invited_at, opt_in, telegram_opt_in
 			  FROM buyers
-			 WHERE id = ANY($1::uuid[]) AND telegram_chat_id IS NOT NULL
-			   AND telegram_opt_in = true AND opt_in = true
+			 WHERE id = ANY($1::uuid[])
 		`, buyerIDs)
 		if err != nil {
 			return nil, err
@@ -107,12 +114,29 @@ func (c *SupabaseClient) RouteRecipients(ctx context.Context, campaignID, compan
 		defer rows.Close()
 
 		for rows.Next() {
-			var id string
-			var chatID int64
-			if err := rows.Scan(&id, &chatID); err != nil {
+			var (
+				id        string
+				chatID    int64
+				invitedAt *time.Time
+				optIn     bool
+				tgOptIn   bool
+			)
+			if err := rows.Scan(&id, &chatID, &invitedAt, &optIn, &tgOptIn); err != nil {
 				return nil, err
 			}
-			chatByBuyer[id] = chatID
+			// A chat id without Telegram consent must not be used: consent is
+			// per channel, and the SMS opt-in does not imply the Telegram one.
+			if chatID != 0 && optIn && tgOptIn {
+				chatByBuyer[id] = chatID
+			}
+			// Consent is the SMS opt-in, which is what allows the message that
+			// carries the link. A contact who already has a chat is never
+			// invited again, and a recently invited one waits out the cooldown.
+			eligible := chatID == 0 && optIn
+			if eligible && !inviteCutoff.IsZero() && invitedAt != nil && !invitedAt.Before(inviteCutoff) {
+				eligible = false
+			}
+			inviteByBuyer[id] = eligible
 		}
 		if err := rows.Err(); err != nil {
 			return nil, err
@@ -120,13 +144,30 @@ func (c *SupabaseClient) RouteRecipients(ctx context.Context, campaignID, compan
 	}
 
 	for i := range recipients {
-		route := RecipientRoute{Channel: ChannelForRecipient(channel, chatByBuyer[recipients[i].BuyerID] > 0)}
+		buyerID := recipients[i].BuyerID
+		route := RecipientRoute{Channel: ChannelForRecipient(channel, chatByBuyer[buyerID] > 0)}
 		if route.Channel == ChannelTelegram {
-			route.TelegramChatID = chatByBuyer[recipients[i].BuyerID]
+			route.TelegramChatID = chatByBuyer[buyerID]
+		} else {
+			route.InviteEligible = inviteByBuyer[buyerID]
 		}
 		routes[recipients[i].PhoneNumber] = route
 	}
 	return routes, nil
+}
+
+// MarkTelegramInvited records that an SMS carrying a Telegram invite was
+// delivered, so the cooldown applies to the next campaign.
+func (c *SupabaseClient) MarkTelegramInvited(ctx context.Context, campaignID, phone string) error {
+	_, err := c.pool.Exec(ctx, `
+		UPDATE buyers b
+		   SET telegram_invited_at = now()
+		  FROM campaigns c
+		 WHERE c.id = $1
+		   AND b.company_id = c.company_id
+		   AND b.phone_number = $2
+	`, campaignID, phone)
+	return err
 }
 
 // TelegramProductImageKey returns the R2 object key of a campaign's product

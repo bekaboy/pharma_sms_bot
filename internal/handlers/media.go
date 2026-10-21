@@ -90,18 +90,31 @@ func (h *CompanyHandler) routeDocument(c tb.Context, ctx context.Context, doc *t
 		return c.Send("❌ " + err.Error())
 	}
 
+	// The setup wizard asks for a JPG/PNG licence, and Telegram sends a JPG/PNG
+	// document without the photo flag. Route by the open question before MIME,
+	// otherwise the licence upload is mistaken for a product image.
+	if h.admin != nil && h.admin.awaitingLicenceUpload(ctx, c.Sender().ID, company.ID) {
+		return h.attachLicence(c, ctx, company, name, doc.MIME, data)
+	}
+
 	kind := services.MediaKindFor(doc.MIME)
 	if kind == "" {
 		return c.Send("❌ That file type is not accepted.")
 	}
 
-	// A licence belongs to the organisation; anything else is treated as a
-	// product photo, which requires the product to already exist.
+	// A licence belongs to the organisation; a product image belongs to the
+	// product that is currently open. The old document path told the operator to
+	// type a command even though the product was already selected.
 	if kind == services.KindLicense {
 		return h.attachLicence(c, ctx, company, name, doc.MIME, data)
 	}
-	return c.Send("📷 Send the product's short id first — `/product <id> photo` — then attach the image.\n\n" +
-		"Or use `/products` to browse the catalogue and tap a product.")
+	if kind == services.KindProductImage {
+		if !isProductImageMIME(doc.MIME) {
+			return c.Send("❌ Product images must be JPG or PNG.")
+		}
+		return h.attachProductPhoto(c, ctx, company, name, doc.MIME, data)
+	}
+	return c.Send("❌ That file type is not accepted.")
 }
 
 func (h *CompanyHandler) routePhoto(c tb.Context, ctx context.Context, photo *tb.Photo) error {
@@ -119,6 +132,14 @@ func (h *CompanyHandler) routePhoto(c tb.Context, ctx context.Context, photo *tb
 	data, err := downloadTelegramFile(h.bot, photo.FileID, services.MaxImageBytes)
 	if err != nil {
 		return c.Send("❌ " + err.Error())
+	}
+
+	// A photographed licence during the setup wizard is still a licence. The
+	// document path branches on MIME; a camera pick arrives as a photo and used
+	// to be treated as a product image, which failed because no product was
+	// open yet.
+	if h.admin != nil && h.admin.awaitingLicenceUpload(ctx, c.Sender().ID, company.ID) {
+		return h.attachLicence(c, ctx, company, "licence.jpg", "image/jpeg", data)
 	}
 
 	return h.attachProductPhoto(c, ctx, company, "photo.jpg", "image/jpeg", data)
@@ -170,21 +191,33 @@ func (h *CompanyHandler) attachLicence(c tb.Context, ctx context.Context, compan
 		return c.Send("❌ " + err.Error())
 	}
 
+	// When the upload answers the licence question of the setup wizard, the
+	// wizard is finished here rather than left waiting for a "done" that the
+	// attachment already implied.
+	if h.admin != nil && h.admin.awaitingLicenceUpload(ctx, c.Sender().ID, company.ID) {
+		return h.admin.finishCompanySetup(c, ctx, c.Sender().ID, company.ID,
+			services.ShortID(company.ID), "Licence attached.")
+	}
+
 	msg := fmt.Sprintf("📄 *Licence stored* for *%s*\n\nFile: %s (%s)",
-		company.Name, media.FileName, humanSize(media.SizeBytes))
+		escapeMD(company.Name), media.FileName, humanSize(media.SizeBytes))
 	if url, err := h.supabase.MediaURL(ctx, h.r2, media); err == nil {
 		// The link is signed on demand and expires; it is never stored.
 		msg += fmt.Sprintf("\n\n[Open licence](%s)\n_This link expires in %d minutes._",
 			url, int(services.PresignExpiry.Minutes()))
 	}
-	msg += fmt.Sprintf("\n\nTo record the permit details:\n`/org %s set license_number <number>`\n"+
-		"`/org %s set license_expires_at <YYYY-MM-DD>`",
-		services.ShortID(company.ID), services.ShortID(company.ID))
+	msg += fmt.Sprintf("\n\nTo change the TIN or organisation type, use *Edit* on the organisation card "+
+		"or `/org %s set tin_number <number>`.",
+		services.ShortID(company.ID))
 
 	return c.Send(msg, tb.ModeMarkdown)
 }
 
 func (h *CompanyHandler) attachProductPhoto(c tb.Context, ctx context.Context, company *services.Company, fileName, contentType string, data []byte) error {
+	if !isProductImageMIME(contentType) {
+		return c.Send("❌ Product images must be JPG or PNG.")
+	}
+
 	// A photo is attached to a specific product. The product is whatever the
 	// administrator last opened, which is the natural reading of "photograph the
 	// thing I am looking at".
@@ -203,7 +236,7 @@ func (h *CompanyHandler) attachProductPhoto(c tb.Context, ctx context.Context, c
 	}
 
 	media, err := h.supabase.StoreMedia(ctx, h.r2, services.NewUpload{
-		CompanyID:  company.ID,
+		CompanyID:  product.CompanyID,
 		OwnerType:  services.OwnerMedicine,
 		OwnerID:    product.ID,
 		Kind:       services.KindProductImage,
@@ -217,12 +250,24 @@ func (h *CompanyHandler) attachProductPhoto(c tb.Context, ctx context.Context, c
 		return c.Send("❌ " + err.Error())
 	}
 
-	msg := fmt.Sprintf("🖼 Photo attached to *%s*\n\n%v · %s",
-		product.Name, product.CompanyName, humanSize(media.SizeBytes))
+	if h.admin != nil {
+		state, stateErr := h.admin.fsm.GetState(ctx, c.Sender().ID)
+		if stateErr == nil && state != nil && state.State == fsm.StateProductImage &&
+			state.Data["product_short"] == productShort {
+			return h.admin.finishProductImage(c, ctx, c.Sender().ID)
+		}
+	}
+
+	msg := fmt.Sprintf("🖼 Product image attached to *%s*\n\n%v · %s",
+		escapeMD(product.Name), escapeMD(product.CompanyName), humanSize(media.SizeBytes))
 	if url, err := h.supabase.MediaURL(ctx, h.r2, media); err == nil {
 		msg += fmt.Sprintf("\n\n[Open image](%s)", url)
 	}
 	return c.Send(msg, tb.ModeMarkdown)
+}
+
+func isProductImageMIME(contentType string) bool {
+	return contentType == "image/jpeg" || contentType == "image/png"
 }
 
 // downloadTelegramFile fetches a file through the bot API, bounded by max.

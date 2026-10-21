@@ -18,10 +18,16 @@ func publicCommands() []tb.Command {
 		{Text: "campaign", Description: "One campaign's delivery detail"},
 		{Text: "import", Description: "Upload a contacts or product file"},
 		{Text: "products", Description: "Product catalogue"},
-		{Text: "orgs", Description: "Manage organisations"},
+		{Text: "product", Description: "One product: detail, edit, image"},
+		{Text: "orgs", Description: "Organisations, alphabetical and paged"},
+		{Text: "org", Description: "One organisation: details, edit, licence, products, delete"},
+		{Text: "licenses", Description: "Organisations missing a licence document"},
+		{Text: "templates", Description: "Import templates"},
 		{Text: "hours", Description: "Sending hours and weekly cap"},
 		{Text: "staff", Description: "Admins"},
 		{Text: "stats", Description: "Totals across the system"},
+		{Text: "offers", Description: "Latest offers from suppliers"},
+		{Text: "stop", Description: "Stop receiving messages"},
 		{Text: "help", Description: "Every command"},
 	}
 }

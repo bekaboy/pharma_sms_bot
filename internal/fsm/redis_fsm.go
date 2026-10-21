@@ -32,11 +32,27 @@ const (
 	// /product add cannot accept on one command line.
 	StateCompanySetup  = "company_setup"
 	StateProductCreate = "product_create"
+	// StateProductImage is the final, skippable step after a manual product
+	// has been created: the product row exists, but its picture does not yet.
+	StateProductImage = "product_image"
 	// The contacts stage: no per-row questions, but tracked so an
 	// interrupted onboarding can be resumed.
 	StateContacts = "contacts"
 	// A free-text search over organisations, started from the search button.
 	StateOrgSearch = "org_search"
+	// A single organisation field being edited from the profile card. The
+	// field name and organisation travel in Data, so one state covers every
+	// editable column rather than one state per column.
+	StateOrgEditField = "org_edit_field"
+	// A licence upload opened from the organisation card. The company travels
+	// in Data, so a JPG sent as a document is not mistaken for a product image.
+	StateOrgLicenceUpload = "org_licence_upload"
+	// The same for one product field. The product and field travel in Data.
+	StateProductEditField = "product_edit_field"
+	// The channel composer: importer, selected products and destination travel
+	// in Data. Every step is a button, so the state is a scratchpad rather than
+	// a text prompt.
+	StateChannelPost = "channel_post"
 )
 
 const (

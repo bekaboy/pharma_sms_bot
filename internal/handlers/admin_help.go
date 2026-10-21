@@ -25,14 +25,17 @@ const helpText = `📖 *Commands*
 ` + "`/help`" + ` — this list
 
 *Organisations*
-` + "`/orgs`" + ` — every organisation, searchable
+` + "`/orgs`" + ` — organisations, alphabetical and paged
+` + "`/org`" + ` — one organisation: edit, licence, products, delete
 ` + "`/org/setup`" + ` — finish a half-completed setup
-` + "`/companies`" + ` — names and invite codes
+` + "`/licenses`" + ` — organisations missing a licence document
 
 *Products*
 ` + "`/products`" + ` — the catalogue
-` + "`/product/add`" + ` — add one product
+` + "`/product`" + ` — one product: edit fields, add an image
+` + "`/product/new`" + ` — build one product by hand
 ` + "`/import`" + ` — upload a CSV or XLSX file
+` + "`/templates`" + ` — download an import template
 ` + "`/products/pending`" + ` — what an organisation submitted
 
 *Campaigns*

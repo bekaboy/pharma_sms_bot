@@ -88,15 +88,15 @@ func TestOrgButtonLabel(t *testing.T) {
 		in   services.CompanySummary
 		want string
 	}{
-		{"active with location", services.CompanySummary{
+		{"active", services.CompanySummary{
 			Company: services.Company{Name: "Adulis"}, Status: services.CompanyActive, Location: "Addis",
-		}, "✅ Adulis · Addis"},
+		}, "Adulis"},
 		{"pending", services.CompanySummary{
 			Company: services.Company{Name: "Sunrise"}, Status: services.CompanyPending,
-		}, "⏳ Sunrise"},
+		}, "Sunrise"},
 		{"suspended", services.CompanySummary{
 			Company: services.Company{Name: "Mesfin"}, Status: services.CompanySuspended,
-		}, "⏸ Mesfin"},
+		}, "Mesfin"},
 	}
 	for _, tc := range cases {
 		if got := orgButtonLabel(tc.in); got != tc.want {

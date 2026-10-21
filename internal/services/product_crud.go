@@ -27,7 +27,10 @@ var medicineWritableColumns = map[string]bool{
 	"stock_qty": true, "expiry_date": true, "notes": true,
 	"brand": true, "generic_name": true, "strength": true,
 	"dosage_form": true, "manufacturer": true, "pack_size": true,
-	"rx_required": true,
+	"rx_required":  true,
+	"product_type": true, "equipment_name": true, "equipment_info": true,
+	"origin_country": true, "bulk_price": true, "bulk_min_qty": true,
+	"units_per_box": true, "boxes_per_carton": true,
 }
 
 // EditableProductFields lists the writable columns, for building help text.
@@ -54,6 +57,74 @@ func NormalizeProductName(name string) string {
 	return strings.ToLower(strings.Join(strings.Fields(name), " "))
 }
 
+// Product kinds. Equipment is not a medicine but is sold from the same
+// catalogue, so both share one table and one editor.
+const (
+	ProductTypeMedicine  = "medicine"
+	ProductTypeEquipment = "equipment"
+)
+
+// ProductTypeOptions lists the kinds offered by the product builder.
+func ProductTypeOptions() []string {
+	return []string{ProductTypeMedicine, ProductTypeEquipment}
+}
+
+// ValidProductType reports whether v is an offered product kind.
+func ValidProductType(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", ProductTypeMedicine, ProductTypeEquipment:
+		return true
+	}
+	return false
+}
+
+// ProductTypeLabel renders a product kind for a screen.
+func ProductTypeLabel(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), ProductTypeEquipment) {
+		return "Equipment"
+	}
+	return "Medicine"
+}
+
+// ComposeProductName builds the display name from the parts the operator
+// actually enters.
+//
+// The old builder asked for a free-form name first, which is where "Panadol",
+// "panadol 500" and "Panadol 500mg tablets" all became different products. The
+// name is now derived: the identifying part (generic for a medicine, equipment
+// name for equipment, brand when nothing else is known) followed by the
+// strength.
+func ComposeProductName(productType, brand, genericName, equipmentName, strength string) string {
+	productType = strings.ToLower(strings.TrimSpace(productType))
+	brand = strings.TrimSpace(brand)
+	genericName = strings.TrimSpace(genericName)
+	equipmentName = strings.TrimSpace(equipmentName)
+	strength = strings.TrimSpace(strength)
+
+	base := genericName
+	if productType == ProductTypeEquipment {
+		base = equipmentName
+		if base == "" {
+			base = genericName
+		}
+	}
+	if base == "" {
+		base = equipmentName
+	}
+	if base == "" {
+		base = brand
+	}
+	if base == "" {
+		base = "Unnamed product"
+	}
+
+	name := base
+	if strength != "" && !strings.Contains(strings.ToLower(name), strings.ToLower(strength)) {
+		name += " " + strength
+	}
+	return strings.Join(strings.Fields(name), " ")
+}
+
 // UpdateProduct applies a partial, validated update to one product.
 //
 // It is scoped by (company_id, product id) so a caller cannot reach a product
@@ -73,34 +144,39 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 		raw = strings.TrimSpace(raw)
 
 		switch key {
-		case "price":
+		case "price", "bulk_price":
 			if raw == "" {
 				values[key] = 0.0
 				continue
 			}
 			price, err := strconv.ParseFloat(strings.ReplaceAll(raw, ",", ""), 64)
 			if err != nil {
-				return 0, fmt.Errorf("price must be a number, got %q", raw)
+				return 0, fmt.Errorf("%s must be a number, got %q", key, raw)
 			}
 			if price < 0 {
-				return 0, fmt.Errorf("price must not be negative")
+				return 0, fmt.Errorf("%s must not be negative", key)
 			}
 			values[key] = price
 
-		case "stock_qty":
+		case "stock_qty", "bulk_min_qty", "units_per_box", "boxes_per_carton":
 			if raw == "" {
 				values[key] = 0
+				if key == "stock_qty" {
+					values["stock_updated_at"] = time.Now()
+				}
 				continue
 			}
-			stock, err := strconv.Atoi(raw)
+			n, err := strconv.Atoi(strings.ReplaceAll(raw, ",", ""))
 			if err != nil {
-				return 0, fmt.Errorf("stock must be a whole number, got %q", raw)
+				return 0, fmt.Errorf("%s must be a whole number, got %q", key, raw)
 			}
-			if stock < 0 {
-				return 0, fmt.Errorf("stock must not be negative")
+			if n < 0 {
+				return 0, fmt.Errorf("%s must not be negative", key)
 			}
-			values[key] = stock
-			values["stock_updated_at"] = time.Now()
+			values[key] = n
+			if key == "stock_qty" {
+				values["stock_updated_at"] = time.Now()
+			}
 
 		case "expiry_date":
 			if raw == "" {
@@ -120,6 +196,16 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 			v := strings.ToLower(raw)
 			if !validDosageForms[v] {
 				return 0, fmt.Errorf("dosage_form must be one of: %s", strings.Join(DosageFormOptions(), ", "))
+			}
+			values[key] = v
+
+		case "product_type":
+			v := strings.ToLower(raw)
+			if v == "" {
+				v = ProductTypeMedicine
+			}
+			if !ValidProductType(v) {
+				return 0, fmt.Errorf("product_type must be medicine or equipment, got %q", raw)
 			}
 			values[key] = v
 
@@ -204,6 +290,15 @@ type NewProduct struct {
 	Manufacturer string
 	PackSize     string
 	RxRequired   bool
+
+	ProductType    string
+	EquipmentName  string
+	EquipmentInfo  string
+	OriginCountry  string
+	BulkPrice      float64
+	BulkMinQty     int
+	UnitsPerBox    int
+	BoxesPerCarton int
 }
 
 // CreateProduct inserts a product, or reports that the organisation already
@@ -216,19 +311,29 @@ type NewProduct struct {
 func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdmin int64) (*MedicineListItem, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
-		return nil, fmt.Errorf("product name is required")
+		in.Name = ComposeProductName(in.ProductType, in.Brand, in.GenericName,
+			in.EquipmentName, in.Strength)
+	}
+	if in.Name == "" || in.Name == "Unnamed product" {
+		return nil, fmt.Errorf("a product needs at least a generic name, an equipment name or a brand")
 	}
 	if len(in.Name) > 200 {
 		return nil, fmt.Errorf("product name is too long (max 200 characters)")
 	}
-	if in.Price < 0 {
-		return nil, fmt.Errorf("price must not be negative")
+	if in.Price < 0 || in.BulkPrice < 0 {
+		return nil, fmt.Errorf("prices must not be negative")
 	}
-	if in.StockQty < 0 {
-		return nil, fmt.Errorf("stock must not be negative")
+	if in.StockQty < 0 || in.BulkMinQty < 0 || in.UnitsPerBox < 0 || in.BoxesPerCarton < 0 {
+		return nil, fmt.Errorf("quantities must not be negative")
 	}
 	if !validDosageForms[in.DosageForm] {
 		return nil, fmt.Errorf("dosage_form must be one of: %s", strings.Join(DosageFormOptions(), ", "))
+	}
+	if in.ProductType == "" {
+		in.ProductType = ProductTypeMedicine
+	}
+	if !ValidProductType(in.ProductType) {
+		return nil, fmt.Errorf("product_type must be medicine or equipment")
 	}
 
 	normalised := NormalizeProductName(in.Name)
@@ -247,12 +352,17 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 	row := c.pool.QueryRow(ctx, `
 		INSERT INTO medicines (
 			company_id, name, normalised_name, category, unit, price, stock_qty, expiry_date, notes,
-			brand, generic_name, strength, dosage_form, manufacturer, pack_size, rx_required, stock_updated_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now())
+			brand, generic_name, strength, dosage_form, manufacturer, pack_size, rx_required, stock_updated_at,
+			product_type, equipment_name, equipment_info, origin_country,
+			bulk_price, bulk_min_qty, units_per_box, boxes_per_carton
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now(),
+		          $17,$18,$19,$20,$21,$22,$23,$24)
 		RETURNING id
 	`, in.CompanyID, in.Name, normalised, in.Category, in.Unit, in.Price, in.StockQty,
 		in.ExpiryDate, in.Notes, in.Brand, in.GenericName, in.Strength, in.DosageForm,
-		in.Manufacturer, in.PackSize, in.RxRequired)
+		in.Manufacturer, in.PackSize, in.RxRequired,
+		in.ProductType, in.EquipmentName, in.EquipmentInfo, in.OriginCountry,
+		in.BulkPrice, in.BulkMinQty, in.UnitsPerBox, in.BoxesPerCarton)
 
 	var id string
 	if err := row.Scan(&id); err != nil {

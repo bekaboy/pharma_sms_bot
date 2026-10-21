@@ -34,6 +34,16 @@ type CompanyHandler struct {
 	// handler WithImportHandler already attaches, so the wizard and the
 	// dashboard share one instance.
 	admin *AdminHandler
+	// buyers routes a linked contact to the wholesaler menu instead of the
+	// company registration conversation. Optional: without it /start falls back
+	// to the company flow.
+	buyers *BuyerHandler
+}
+
+// WithBuyerHandler attaches the wholesaler path to /start.
+func (h *CompanyHandler) WithBuyerHandler(buyers *BuyerHandler) *CompanyHandler {
+	h.buyers = buyers
+	return h
 }
 
 // WithImportHandler attaches the staged import path to the upload router.
@@ -127,8 +137,19 @@ func (h *CompanyHandler) handleStart(c tb.Context) error {
 		return h.startRegistration(c, inviteCode)
 	}
 
-	// Check if already registered
+	// A linked wholesaler pressing /start wants their offers, not a company
+	// registration. The check must come after the deep-link branch above:
+	// /start b_<phone> is how they become linked in the first place, and
+	// /start <invite_code> is still a company registration.
 	ctx := context.Background()
+	if h.buyers != nil {
+		buyer, err := h.supabase.FindBuyerByChatID(ctx, c.Sender().ID)
+		if err == nil && buyer != nil {
+			return h.buyers.RenderMenu(c)
+		}
+	}
+
+	// Check if already registered
 	company, status, err := h.supabase.GetCompanyForChat(ctx, c.Sender().ID)
 	if err != nil {
 		return c.Send("Error checking registration. Try again later.")
@@ -350,10 +371,9 @@ func (h *CompanyHandler) handleBulkUpload(c tb.Context) error {
 	}
 
 	return c.Send(
-		"📤 *Bulk Upload*\n\nSend a CSV file with columns:\n"+
-			"name,category,unit,price,stock,expiry,notes\n\n"+
-			"Example:\n"+
-			`VICRYL 2/0C,SUTURE,box,430,100,2025-12-31,"Size 2/0"`, keyboards.CancelKeyboard(),
+		"📤 *Bulk Upload*\n\nSend a CSV file with these columns:\n"+
+			strings.Join(importer.ProductCatalogueColumns, ",")+"\n\n"+
+			"A row needs one of generic_name, equipment_name or brand.", keyboards.CancelKeyboard(),
 		tb.ModeMarkdown,
 	)
 }
@@ -425,8 +445,7 @@ func (h *CompanyHandler) handleHelp(c tb.Context) error {
 📊 Stock Alert - Set low-stock notifications
 
 *CSV Format for Bulk Upload:*
-name,category,unit,price,stock,expiry,notes
-VICRYL 2/0C,SUTURE,box,430,100,2025-12-31,"Size 2/0"
+generic_name,equipment_name,brand,dosage_form,strength,equipment_info,expiry,manufactured_country,price,bulk_price,bulk_min_qty,units_per_box,boxes_per_carton
 
 *Tips:*
 - Use Skip to skip optional fields

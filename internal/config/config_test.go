@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // resolveEnvFile was previously a hardcoded "/home/httpsms/.env", which meant
@@ -136,5 +137,25 @@ func TestWebhookSecretIsNotRequired(t *testing.T) {
 
 	if _, err := Load(); err != nil {
 		t.Fatalf("an unset webhook secret must not be fatal: %v", err)
+	}
+}
+
+// Zero means "use the default", negative means "never invite". A bare
+// multiplication would turn the zero value into no cooldown at all and invite
+// the same contact on every campaign.
+func TestInviteCooldownDefaultsAndDisable(t *testing.T) {
+	cases := []struct {
+		days int
+		want time.Duration
+	}{
+		{0, 30 * 24 * time.Hour},
+		{7, 7 * 24 * time.Hour},
+		{-1, 0},
+	}
+	for _, tc := range cases {
+		c := &Config{TelegramInviteCooldownDays: tc.days}
+		if got := c.InviteCooldown(); got != tc.want {
+			t.Errorf("InviteCooldown(%d) = %v, want %v", tc.days, got, tc.want)
+		}
 	}
 }

@@ -122,17 +122,16 @@ func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming, pending boo
 		t.Errorf("dashboard has %d button rows, want %d", got, wantRows)
 	}
 
-	// When a setup is already open the primary button becomes "Continue setup"
-	// in place of "New organisation", so exactly one of the two is expected and
-	// the other must be absent.
-	primary, absent := dashNewOrg, dashResume
-	if resuming {
-		primary, absent = dashResume, dashNewOrg
-	}
+	// New is always available; Continue is added beside it only while a setup
+	// is open, so starting fresh and resuming are two distinct taps.
 	want := map[string]bool{
-		primary:  false,
-		dashOrgs: false, dashImport: false, dashCampaign: false,
+		dashNewOrg: false,
+		dashOrgs:   false, dashImport: false, dashCampaign: false,
 		dashStaff: false, dashLicences: false, dashTemplate: false,
+		dashChannel: false,
+	}
+	if resuming {
+		want[dashResume] = false
 	}
 	for _, row := range markup.InlineKeyboard {
 		for _, b := range row {
@@ -146,11 +145,12 @@ func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming, pending boo
 			t.Errorf("dashboard is missing a button for %q (resuming=%v)", data, resuming)
 		}
 	}
-	for _, row := range markup.InlineKeyboard {
-		for _, b := range row {
-			if b.Data == absent {
-				t.Errorf("dashboard shows %q while resuming=%v; it should be replaced by %q",
-					absent, resuming, primary)
+	if !resuming {
+		for _, row := range markup.InlineKeyboard {
+			for _, b := range row {
+				if b.Data == dashResume {
+					t.Errorf("dashboard shows %q while nothing is in progress", dashResume)
+				}
 			}
 		}
 	}

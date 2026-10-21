@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/fsm"
-	"github.com/httpsms/telegram-bot/internal/keyboards"
 	"github.com/httpsms/telegram-bot/internal/services"
 	tb "gopkg.in/telebot.v4"
 )
@@ -113,8 +112,8 @@ func (h *AdminHandler) startOrgSearch(c tb.Context) error {
 	if err := h.fsm.SetState(ctx, c.Sender().ID, fsm.StateOrgSearch, map[string]string{}, 0); err != nil {
 		return c.Send("❌ Could not start the search: " + err.Error())
 	}
-	return c.Send("🔍 *Search organisations*\n\nSend a name, location or invite code.\n\n"+
-		"Send `cancel` to stop.", keyboards.SkipKeyboard(), tb.ModeMarkdown)
+	return c.Send("🔍 *Search organisations*\n\nSend a name, address, TIN or invite code.\n\n"+
+		"Send `cancel` to stop.", adminPromptKeyboard(""), tb.ModeMarkdown)
 }
 
 // HandleOrgSearchText runs a search typed into the search flow.
@@ -157,15 +156,11 @@ func (h *AdminHandler) runOrgSearch(c tb.Context, ctx context.Context, term stri
 	}
 
 	markup := &tb.ReplyMarkup{}
-	var rows []string
 	for _, o := range page.Items {
-		rows = append(rows, fmt.Sprintf("*%s*\n   `%s` · %s",
-			escapeMD(o.Name), services.ShortID(o.ID), o.Location))
 		inlineRow(markup, tb.Btn{Text: truncateLabel(o.Name), Data: "org:" + services.ShortID(o.ID) + ":view"})
 	}
 	inlineRow(markup, backRow()...)
 
-	return c.Send(fmt.Sprintf("🔍 *%d match(es) for %s*\n\n%s",
-		len(page.Items), escapeMD(term), strings.Join(rows, "\n\n")),
-		markup, tb.ModeMarkdown)
+	return c.Send(fmt.Sprintf("🔍 *%d match(es) for %s*\n\nTap an organisation to see its details.",
+		len(page.Items), escapeMD(term)), markup, tb.ModeMarkdown)
 }

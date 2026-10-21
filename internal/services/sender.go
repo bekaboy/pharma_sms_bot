@@ -43,7 +43,11 @@ type SenderConfig struct {
 	PauseFor   time.Duration
 	DailyMax   int
 	MaxRetries int
-	Now        func() time.Time
+	// InviteCooldown is how long a contact who has not linked Telegram is left
+	// alone before another invite link is appended to an SMS. Zero means the
+	// 30-day default; a negative value disables invites.
+	InviteCooldown time.Duration
+	Now            func() time.Time
 	// ProgressFunc, when set, is called as the campaign advances so the caller
 	// can report progress without waiting for the whole run to finish.
 	ProgressFunc func(sent, total, failed int)
@@ -86,7 +90,10 @@ type CampaignSender struct {
 	// supplied by the R2 client, which is the only thing that knows the bucket's
 	// public base.
 	publicURL func(objectKey string) string
-	cfg       SenderConfig
+	// selfLink builds the t.me deep link for a phone. Nil means invites are
+	// disabled, which is what happens when TELEGRAM_BOT_USERNAME is unset.
+	selfLink func(phone string) string
+	cfg      SenderConfig
 	// budget is the day's sending allowance. It is process-wide rather than
 	// per-run: a budget created per campaign resets on every restart and on
 	// every campaign, so the configured daily cap was not actually a daily cap.
@@ -110,6 +117,14 @@ func NewCampaignSender(s *SupabaseClient, h *HTTPSMSClient, cfg SenderConfig) *C
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	// Zero is the common "not configured" case, not a request to invite on
+	// every message. A negative value is the explicit opt-out.
+	if cfg.InviteCooldown == 0 {
+		cfg.InviteCooldown = 30 * 24 * time.Hour
+	}
+	if cfg.InviteCooldown < 0 {
+		cfg.InviteCooldown = 0
 	}
 
 	// Shared across the process, not per campaign. A limiter constructed per run
@@ -143,6 +158,43 @@ func (s *CampaignSender) WithTelegram(t *TelegramSender, r2 *R2Client) *Campaign
 		}
 	}
 	return s
+}
+
+// WithSelfLink attaches the builder for Telegram invite links. Without it the
+// sender still works, it just never appends an invite to an SMS.
+func (s *CampaignSender) WithSelfLink(fn func(phone string) string) *CampaignSender {
+	s.selfLink = fn
+	return s
+}
+
+// SelfLinkURL builds a t.me deep link for a phone, or nil when the username is
+// empty. The payload is the same b_<base64 phone> that handleSelfLink expects.
+func SelfLinkURL(username string) func(phone string) string {
+	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+	if username == "" {
+		return nil
+	}
+	return func(phone string) string {
+		return "https://t.me/" + username + "?start=" + SelfLinkPayload(phone)
+	}
+}
+
+// AppendInvite appends a Telegram invite to an SMS body while staying inside the
+// API's byte limit. The link is reserved before the body is truncated: cutting
+// the body and then appending would exceed the limit and the API would reject
+// the message.
+func AppendInvite(body, link string) string {
+	link = strings.TrimSpace(link)
+	if link == "" {
+		return body
+	}
+	suffix := "\n\nGet offers on Telegram: " + link
+	if len(suffix) >= MaxSMSBytes {
+		// A link larger than the whole budget is not worth losing the message
+		// for; send the body alone.
+		return TruncateToMaxBytes(body, MaxSMSBytes)
+	}
+	return TruncateToMaxBytes(strings.TrimSpace(body), MaxSMSBytes-len(suffix)) + suffix
 }
 
 // ClaimQueuedRecipients atomically claims a batch of queued recipients.
@@ -624,8 +676,9 @@ func (s *CampaignSender) SendCampaignConcurrent(ctx context.Context, campaignID 
 }
 
 // sendOne delivers one claimed recipient, retrying only failures that could
-// plausibly succeed on a second attempt.
-func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID string, r CampaignMessage, body string, outcome *SendOutcome) {
+// plausibly succeed on a second attempt. It reports whether the message was
+// actually recorded as sent.
+func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID string, r CampaignMessage, body string, outcome *SendOutcome) bool {
 	var lastErr error
 
 	for attempt := 1; attempt <= s.cfg.MaxRetries; attempt++ {
@@ -637,11 +690,11 @@ func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID
 					reason = "api reported failure"
 				}
 				s.fail(ctx, campaignID, r.PhoneNumber, reason, mu, &outcome.Failed)
-			} else {
-				s.record(ctx, campaignID, r.PhoneNumber, res.ID)
-				atomicAddInt(mu, &outcome.Sent, 1)
+				return false
 			}
-			return
+			s.record(ctx, campaignID, r.PhoneNumber, res.ID)
+			atomicAddInt(mu, &outcome.Sent, 1)
+			return true
 		}
 
 		lastErr = err
@@ -672,7 +725,7 @@ func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID
 		select {
 		case <-ctx.Done():
 			lastErr = ctx.Err()
-			return
+			return false
 		case <-time.After(time.Duration(attempt) * time.Second):
 		}
 	}
@@ -692,10 +745,11 @@ func (s *CampaignSender) sendOne(ctx context.Context, mu *sync.Mutex, campaignID
 			} else {
 				outcome.Unknown++
 			}
-			return
+			return false
 		}
 		s.fail(ctx, campaignID, r.PhoneNumber, lastErr.Error(), mu, &outcome.Failed)
 	}
+	return false
 }
 
 // campaignMessageRequestID is the traceable label sent as request_id.
@@ -773,12 +827,10 @@ func (s *CampaignSender) route(ctx context.Context, campaignID string, recipient
 	if err != nil {
 		return nil, "", err
 	}
-	if channel == ChannelSMS || s.telegram == nil {
-		if channel != ChannelSMS && s.telegram == nil {
-			log.Printf("campaign %s targets %q but no direct-message sender is configured; falling back to SMS",
-				ShortID(campaignID), channel)
-		}
-		return nil, "", nil
+	if channel != ChannelSMS && s.telegram == nil {
+		log.Printf("campaign %s targets %q but no direct-message sender is configured; falling back to SMS",
+			ShortID(campaignID), channel)
+		channel = ChannelSMS
 	}
 
 	var companyID string
@@ -787,21 +839,44 @@ func (s *CampaignSender) route(ctx context.Context, campaignID string, recipient
 		return nil, "", err
 	}
 
+	// The image and product ids only matter for a direct message. An SMS
+	// campaign still needs the routes, because that is where invite
+	// eligibility is decided.
 	medicineIDs, err := s.supabase.campaignMedicineIDs(ctx, campaignID)
 	if err != nil {
 		return nil, "", err
 	}
 
 	photoURL := ""
-	if imageKey, err := s.supabase.TelegramProductImageKey(ctx, companyID, medicineIDs); err != nil {
-		log.Printf("campaign %s: could not resolve a product image: %v", ShortID(campaignID), err)
-	} else if imageKey != "" && s.publicURL != nil {
-		photoURL = s.publicURL(imageKey)
+	if channel != ChannelSMS {
+		if imageKey, err := s.supabase.TelegramProductImageKey(ctx, companyID, medicineIDs); err != nil {
+			log.Printf("campaign %s: could not resolve a product image: %v", ShortID(campaignID), err)
+		} else if imageKey != "" && s.publicURL != nil {
+			photoURL = s.publicURL(imageKey)
+		}
 	}
 
-	routes, err := s.supabase.RouteRecipients(ctx, campaignID, companyID, channel, recipients)
+	// A zero cutoff means "never invited" is the only filter. With a cooldown,
+	// a contact invited inside the window is not invited again.
+	var inviteCutoff time.Time
+	if s.cfg.InviteCooldown > 0 {
+		inviteCutoff = s.cfg.Now().Add(-s.cfg.InviteCooldown)
+	}
+
+	routes, err := s.supabase.RouteRecipients(ctx, campaignID, companyID, channel, recipients, inviteCutoff)
 	if err != nil {
 		return nil, "", err
+	}
+	if s.selfLink != nil {
+		for phone, route := range routes {
+			if !route.InviteEligible {
+				continue
+			}
+			if link := s.selfLink(phone); link != "" {
+				route.InviteLink = link
+				routes[phone] = route
+			}
+		}
 	}
 	return routes, photoURL, nil
 }
@@ -837,6 +912,15 @@ func (s *CampaignSender) deliver(ctx context.Context, mu *sync.Mutex, campaignID
 		return true
 	}
 
-	s.sendOne(ctx, mu, campaignID, r, body, outcome)
-	return true
+	sent := s.sendOne(ctx, mu, campaignID, r, AppendInvite(body, route.InviteLink), outcome)
+	// The invite is only recorded once the SMS carrying it actually went out.
+	// Recording it on a failed send would put the contact into a 30-day
+	// cooldown without ever having seen the link.
+	if sent && route.InviteLink != "" {
+		if err := s.supabase.MarkTelegramInvited(ctx, campaignID, r.PhoneNumber); err != nil {
+			log.Printf("campaign %s: could not record a Telegram invite for %s: %v",
+				ShortID(campaignID), r.PhoneNumber, err)
+		}
+	}
+	return sent
 }

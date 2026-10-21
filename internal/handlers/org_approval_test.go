@@ -9,31 +9,34 @@ import (
 // Approving was reachable only by typing "/org <code> status active". A new
 // organisation is created pending, so the first thing an operator does after
 // onboarding is find they cannot act on it from the interface.
-func TestPendingMarkupOffersBothDecisions(t *testing.T) {
+func TestPendingMarkupOffersReviewPerOrganisation(t *testing.T) {
 	items := []services.CompanySummary{
 		{Company: services.Company{ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", Name: "Adulis Pharma"}},
 		{Company: services.Company{ID: "11111111-2222-3333-4444-555555555555", Name: "Sunrise Pharmacy"}},
 	}
 
-	m := pendingMarkup(items)
+	m := pendingMarkup(items, 0, false, false)
 	if len(m.InlineKeyboard) < 2 {
 		t.Fatalf("expected one row per organisation, got %d rows", len(m.InlineKeyboard))
 	}
 
-	var approves, rejects int
+	var reviews, decisions int
 	for _, row := range m.InlineKeyboard {
 		for _, b := range row {
 			switch {
-			case len(b.Data) > 5 && b.Data[:5] == "appr:":
-				approves++
-			case len(b.Data) > 4 && b.Data[:4] == "rej:":
-				rejects++
+			case len(b.Data) > 5 && b.Data[:5] == "orgr:":
+				reviews++
+			case len(b.Data) > 5 && b.Data[:5] == "appr:",
+				len(b.Data) > 4 && b.Data[:4] == "rej:":
+				decisions++
 			}
 		}
 	}
-	if approves != len(items) || rejects != len(items) {
-		t.Errorf("got %d approve and %d reject buttons, want %d of each",
-			approves, rejects, len(items))
+	if reviews != len(items) {
+		t.Errorf("got %d review buttons, want %d", reviews, len(items))
+	}
+	if decisions != 0 {
+		t.Errorf("pending list has %d direct decisions; approval must go through the review card", decisions)
 	}
 }
 

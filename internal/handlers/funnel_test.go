@@ -86,8 +86,12 @@ func TestHasRequiredFieldsTracksName(t *testing.T) {
 		t.Error("an empty profile must not satisfy the required fields")
 	}
 	data["name"] = "Acme"
+	if hasRequiredFields(data) {
+		t.Error("a name without an organisation type must not satisfy the required fields")
+	}
+	data["org_type"] = services.OrgTypeWholesale
 	if !hasRequiredFields(data) {
-		t.Error("a profile with a name should satisfy the required fields")
+		t.Error("a name and type should satisfy the required fields")
 	}
 }
 
@@ -114,21 +118,17 @@ func TestNameQuestionIsMarkedRequired(t *testing.T) {
 // A licence is deliberately not required, so the review screen has to say so
 // rather than letting an incomplete organisation look finished.
 func TestLicenceIsOptionalSoReviewMustWarn(t *testing.T) {
-	for _, f := range companySetupFields {
-		if f.key == "license_number" && f.required {
-			t.Error("licence number is required; the agreed design is optional but warned about")
-		}
-	}
-	// The warning itself is asserted through the handler in the live test; here
-	// we only pin that the field exists so it can be reported on.
 	found := false
 	for _, f := range companySetupFields {
-		if f.key == "license_number" {
+		if f.key == "license_media" {
 			found = true
+			if f.required {
+				t.Error("licence attachment is required; the agreed design is optional but warned about")
+			}
 		}
 	}
 	if !found {
-		t.Error("licence number is not collected, so /licences can never be satisfied")
+		t.Error("the licence attachment is not collected, so an organisation can never provide one")
 	}
 }
 
@@ -163,7 +163,7 @@ func TestTruncateLabel(t *testing.T) {
 	if got := truncateLabel("Acme"); got != "Acme" {
 		t.Errorf("short name changed: %q", got)
 	}
-	long := strings.Repeat("é", 40) // 80 bytes, 40 runes
+	long := strings.Repeat("é", 60) // 120 bytes, 60 runes
 	got := truncateLabel(long)
 	if !strings.HasSuffix(got, "…") {
 		t.Errorf("long name was not truncated: %q", got)

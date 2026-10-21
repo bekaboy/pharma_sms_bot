@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/httpsms/telegram-bot/internal/keyboards"
 	"github.com/httpsms/telegram-bot/internal/services"
 	tb "gopkg.in/telebot.v4"
 )
@@ -38,59 +37,73 @@ func (h *AdminHandler) registerOrgRoutes(g tb.MiddlewareFunc) {
 // The legacy handleOrgs loaded up to 100 rows, printed the first 20 and reported
 // "…and N more", which made every organisation past the twentieth unreachable.
 func (h *AdminHandler) handleOrgsPaged(c tb.Context) error {
-	ctx := context.Background()
-	a := args(c)
-
 	filter := ""
-	for _, word := range a {
-		if word == "" {
+	include := false
+	pageNum := 1
+	var searchWords []string
+
+	a := args(c)
+	for i, word := range a {
+		lower := strings.ToLower(word)
+		if lower == "" {
 			continue
 		}
-		if strings.EqualFold(word, services.CompanyPending) ||
-			strings.EqualFold(word, services.CompanyActive) ||
-			strings.EqualFold(word, services.CompanySuspended) {
-			filter = strings.ToLower(word)
+		switch lower {
+		case services.CompanyPending, services.CompanyActive:
+			filter = lower
+			continue
+		case services.CompanySuspended, "deactivated":
+			filter = services.CompanySuspended
+			continue
+		case "all":
+			include = true
 			continue
 		}
+		// Only the last word can be a page number, so "24 inch" stays a search.
+		if i == len(a)-1 {
+			if n, err := strconv.Atoi(word); err == nil && n > 0 {
+				pageNum = n
+				continue
+			}
+		}
+		searchWords = append(searchWords, word)
 	}
 
-	// A trailing bare number is the page number; anything else unrecognised is
-	// treated as a search term so /orgs acme just works.
-	search := ""
-	paging := services.ParsePaging(nil)
-	var pageWords []string
-	for _, word := range a {
-		if word == filter {
-			continue
-		}
-		if _, err := strconv.Atoi(word); err == nil && pageWords == nil && search == "" {
-			paging = services.ParsePaging([]string{word})
-			continue
-		}
-		if search == "" {
-			search = word
-			continue
-		}
-		pageWords = append(pageWords, word)
+	// A status filter implies its own rows; "all" is the explicit way to see
+	// deactivated organisations alongside the rest.
+	if filter == services.CompanySuspended {
+		include = true
 	}
-	if search != "" && len(pageWords) > 0 {
-		search = strings.Join(append([]string{search}, pageWords...), " ")
-	}
+	paging := services.ParsePaging([]string{strconv.Itoa(pageNum)})
+	return h.renderOrgsPage(c, strings.Join(searchWords, " "), filter, include, paging.Offset)
+}
 
-	if filter != "" && len(a) > 0 && search == "" && paging.Offset == 0 {
-		return c.Send("Filter must be one of: pending, active, suspended.")
-	}
+// renderOrgsPage draws one page of organisations with name-only buttons.
+//
+// The old buttons appended the location, which made two distributors in the
+// same city indistinguishable once the label was truncated. Names are what the
+// operator reads; the details are one tap away.
+func (h *AdminHandler) renderOrgsPage(c tb.Context, search, filter string, include bool, offset int) error {
+	return h.renderOrgsPageWithNotice(c, "", search, filter, include, offset)
+}
+
+func (h *AdminHandler) renderOrgsPageWithNotice(c tb.Context, notice, search, filter string, include bool, offset int) error {
+	ctx := context.Background()
 
 	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		Search: search,
-		Status: filter,
-		Offset: paging.Offset,
-		Limit:  paging.Limit,
+		Search:           search,
+		Status:           filter,
+		IncludeSuspended: include,
+		Offset:           offset,
+		Limit:            services.DefaultPageSize,
 	})
 	if err != nil {
 		return c.Send("Could not load organisations.")
 	}
 	if page.Empty() {
+		if offset > 0 {
+			return h.renderOrgsPage(c, search, filter, include, 0)
+		}
 		if search != "" {
 			return c.Send(fmt.Sprintf("No organisation matches %q.", search))
 		}
@@ -101,54 +114,82 @@ func (h *AdminHandler) handleOrgsPaged(c tb.Context) error {
 
 	title := "🏢 *Organisations*"
 	if search != "" {
-		title += fmt.Sprintf(" — %q", search)
+		title += fmt.Sprintf(" — %q", escapeMD(search))
 	}
 	if filter != "" {
 		title += " — " + filter
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%s — %s\n\n", title, page.Range())
-	for _, o := range page.Items {
-		mark := "✅"
-		switch o.Status {
-		case services.CompanyPending:
-			mark = "⏳"
-		case services.CompanySuspended:
-			mark = "⏸"
-		}
-
-		badges := []string{}
-		if o.Location != "" {
-			badges = append(badges, o.Location)
-		}
-		badges = append(badges, fmt.Sprintf("%d products", o.ProductCount))
-		badges = append(badges, fmt.Sprintf("%d contacts", o.ContactCount))
-		if !o.HasLicense {
-			badges = append(badges, "📄 no licence")
-		}
-
-		fmt.Fprintf(&sb, "%s *%s*\n   `%s`\n   %s\n\n",
-			mark, o.Name, services.ShortID(o.ID), strings.Join(badges, " · "))
+	if notice != "" {
+		fmt.Fprintf(&sb, "%s\n\n", notice)
 	}
+	fmt.Fprintf(&sb, "%s — %s\n\nTap an organisation to see its details.", title, page.Range())
 
-	markup := PageNav("orgs:list", page.HasPrev(), page.HasNext())
-
-	// One button per organisation. The list previously offered only Search and
-	// New, so the only way to open one was to type its short id, which is the
-	// exact thing the list exists to avoid.
+	markup := &tb.ReplyMarkup{}
 	for _, o := range page.Items {
 		inlineRow(markup, tb.Btn{
 			Text: orgButtonLabel(o),
 			Data: "org:" + services.ShortID(o.ID) + ":view",
 		})
 	}
+
+	prev := offset - services.DefaultPageSize
+	if prev < 0 {
+		prev = 0
+	}
+	next := offset + services.DefaultPageSize
+	nav := []tb.Btn{}
+	if page.HasPrev() {
+		nav = append(nav, tb.Btn{Text: "◀ Prev", Data: orgPageData("page", prev, include, search)})
+	}
+	if page.HasNext() {
+		nav = append(nav, tb.Btn{Text: "Next ▶", Data: orgPageData("page", next, include, search)})
+	}
+	if len(nav) > 0 {
+		inlineRow(markup, nav...)
+	}
+
+	if include {
+		inlineRow(markup, tb.Btn{Text: "✅ Hide deactivated", Data: orgPageData("active", 0, false, search)})
+	} else {
+		inlineRow(markup, tb.Btn{Text: "⏸ Show deactivated", Data: orgPageData("all", 0, true, search)})
+	}
 	inlineRow(markup,
 		tb.Btn{Text: "🔍 Search", Data: "orgs:search"},
 		tb.Btn{Text: "➕ New", Data: "orgs:new"},
 	)
 	inlineRow(markup, homeButton())
-	return SendChunked(c, sb.String(), markup)
+	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
+}
+
+// orgPageData encodes one paging action. The search term rides along so paging
+// a filtered list stays filtered, within Telegram's 64-byte callback budget.
+func orgPageData(action string, offset int, include bool, search string) string {
+	data := fmt.Sprintf("orgs:%s:%d", action, offset)
+	if include {
+		data += ":all"
+	}
+	if search != "" {
+		// Trim by runes, not bytes: slicing a UTF-8 name mid-character would
+		// put an invalid sequence in the payload.
+		runes := []rune(search)
+		if len(runes) > 24 {
+			runes = runes[:24]
+		}
+		data += ":s=" + string(runes)
+	}
+	if len(data) > 64 {
+		// Cut by runes as well: a 24-rune search of multi-byte text can still
+		// exceed 64 bytes, and a byte cut there leaves an invalid sequence in
+		// callback_data, which Telegram rejects.
+		runes := []rune(data)
+		for len(string(runes)) > 64 {
+			runes = runes[:len(runes)-1]
+		}
+		data = string(runes)
+	}
+	return data
 }
 
 func (h *AdminHandler) handleOrgFind(c tb.Context) error {
@@ -160,32 +201,7 @@ func (h *AdminHandler) handleOrgFind(c tb.Context) error {
 }
 
 func (h *AdminHandler) searchOrgs(c tb.Context, search string) error {
-	ctx := context.Background()
-
-	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		Search: search,
-		Offset: 0,
-		Limit:  services.DefaultPageSize,
-	})
-	if err != nil {
-		return c.Send("Search failed.")
-	}
-	if page.Empty() {
-		return c.Send(fmt.Sprintf("No organisation matches %q.", search))
-	}
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "🔍 *%q* — %s\n\n", search, page.Range())
-	for _, o := range page.Items {
-		loc := o.Location
-		if loc == "" {
-			loc = "no location"
-		}
-		fmt.Fprintf(&sb, "*%s* · %s\n   `%s`\n\n", o.Name, loc, services.ShortID(o.ID))
-	}
-
-	markup := PageNav("orgs:find", page.HasPrev(), page.HasNext())
-	return SendChunked(c, sb.String(), markup)
+	return h.renderOrgsPage(c, search, "", false, 0)
 }
 
 // handleOrgCommand dispatches /org <ref> <verb> [value].
@@ -194,11 +210,11 @@ func (h *AdminHandler) handleOrgCommand(c tb.Context) error {
 	if len(a) == 0 {
 		return c.Send("Usage:\n" +
 			"`/org <id>` — details\n" +
-			"`/org new <name> [location]` — create\n" +
+			"`/org new <name>` — create and start setup\n" +
 			"`/org <id> set <field> <value>` — edit a field\n" +
 			"`/org <id> status <pending|active|suspended>` — change status\n" +
 			"`/org <id> products` — browse the catalogue\n" +
-			"`/org <id> delete` — soft delete\n\n" +
+			"`/org <id> delete` — confirm permanent delete\n\n" +
 			"An id is the 12-character code shown in listings.")
 	}
 
@@ -224,9 +240,9 @@ func (h *AdminHandler) handleOrgCommand(c tb.Context) error {
 	case "status":
 		return h.orgSetStatus(c, comp, a[2:])
 	case "delete":
-		return h.orgDelete(c, comp)
+		return h.confirmOrgDelete(c, comp)
 	case "license", "licence":
-		return h.showOrgLicences(c, comp)
+		return h.sendOrgLicence(c, comp)
 	case "products":
 		return c.Send(fmt.Sprintf("Use `/products %s` to browse that catalogue.",
 			services.ShortID(comp.ID)))
@@ -270,100 +286,94 @@ func (h *AdminHandler) orgSetStatus(c tb.Context, comp *services.Company, rest [
 	return h.showOrgProfile(c, comp)
 }
 
-func (h *AdminHandler) orgDelete(c tb.Context, comp *services.Company) error {
-	ctx := context.Background()
-	if err := h.supabase.SoftDeleteCompany(ctx, comp.ID, c.Sender().ID); err != nil {
-		return c.Send("❌ " + err.Error())
-	}
-	return c.Send(fmt.Sprintf("🗑 *%s* deleted.\n\nIts products and contacts are retained for campaign history. "+
-		"This is a soft delete; the record is not destroyed.", comp.Name))
-}
-
 func (h *AdminHandler) showOrgProfile(c tb.Context, comp *services.Company) error {
 	ctx := context.Background()
 
 	// Remember this organisation so a file the operator attaches next lands on
 	// it without having to restate which one they meant.
 	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(comp.ID))
+	h.clearLicenceUploadState(ctx, c.Sender().ID)
 
 	p, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
 
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "🏢 *%s*\n", p.Name)
-	fmt.Fprintf(&sb, "ID: `%s`\n", services.ShortID(p.ID))
-	fmt.Fprintf(&sb, "Status: %s\n", p.Status)
-
-	if p.Location != "" {
-		fmt.Fprintf(&sb, "Location: %s\n", p.Location)
-	}
-	if p.Address != "" {
-		fmt.Fprintf(&sb, "Address: %s\n", p.Address)
-	}
-	if p.Phone != "" {
-		fmt.Fprintf(&sb, "Phone: %s\n", p.Phone)
-	}
-	if p.Email != "" {
-		fmt.Fprintf(&sb, "Email: %s\n", p.Email)
-	}
-	if p.Website != "" {
-		fmt.Fprintf(&sb, "Website: %s\n", p.Website)
-	}
-
-	sb.WriteString("\n")
-	switch {
-	case p.LicenseNumber == "":
-		sb.WriteString("📄 Licence: *not recorded*\n")
-	default:
-		expiry := "—"
-		if p.LicenseExpiresAt != nil {
-			expiry = p.LicenseExpiresAt.Format("2006-01-02")
-			if days := daysUntil(*p.LicenseExpiresAt); days < 90 {
-				expiry += fmt.Sprintf(" (⚠️ %d days)", days)
-			}
+	valueOrMissing := func(v string) string {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return "_not set_"
 		}
-		fmt.Fprintf(&sb, "📄 Licence: %s · expires %s\n", p.LicenseNumber, expiry)
+		return escapeMD(v)
+	}
+
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "🏢 *%s*\n", escapeMD(p.Name))
+	fmt.Fprintf(&sb, "ID: `%s` · %s\n", services.ShortID(p.ID), statusLabel(p.Status))
+
+	fmt.Fprintf(&sb, "Type: %s\n", valueOrMissing(services.OrgTypeLabel(p.OrgType)))
+	fmt.Fprintf(&sb, "TIN: %s\n", valueOrMissing(p.TINNumber))
+	fmt.Fprintf(&sb, "Address: %s\n", valueOrMissing(p.Address))
+	fmt.Fprintf(&sb, "Phone: %s\n", valueOrMissing(p.Phone))
+	sb.WriteString("\n")
+	if p.LicenseMediaID != nil && strings.TrimSpace(*p.LicenseMediaID) != "" {
+		sb.WriteString("📄 Licence: *attached*\n")
+	} else {
+		sb.WriteString("📄 Licence: *missing*\n")
 	}
 
 	fmt.Fprintf(&sb, "\n📦 Products: *%d*\n", p.ProductCount)
 	fmt.Fprintf(&sb, "👥 Contacts: *%d*\n", p.ContactCount)
 	fmt.Fprintf(&sb, "📨 Campaigns: *%d*\n", p.CampaignCount)
 
-	if p.Description != "" {
-		fmt.Fprintf(&sb, "\n%s\n", p.Description)
-	}
-
 	short := services.ShortID(p.ID)
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
-		tb.Btn{Text: "✏️ Edit", Data: "org:" + short + ":edit"},
+		tb.Btn{Text: "✏️ Edit", Data: "orge:" + short + ":menu"},
 		tb.Btn{Text: "📄 Licence", Data: "org:" + short + ":lic"},
 	)
 	inlineRow(markup,
-		tb.Btn{Text: "✅ Activate", Data: "org:" + short + ":active"},
-		tb.Btn{Text: "🗑 Delete", Data: "org:" + short + ":del"},
+		tb.Btn{Text: "📦 Products", Data: "orgp:" + short},
+	)
+	if p.Status == services.CompanySuspended {
+		inlineRow(markup, tb.Btn{Text: "✅ Activate", Data: "org:" + short + ":active"})
+	} else {
+		inlineRow(markup, tb.Btn{Text: "⏸ Deactivate", Data: "org:" + short + ":deactivate"})
+	}
+	inlineRow(markup,
+		tb.Btn{Text: "🗑 Delete", Data: "orgd:" + short},
+		homeButton(),
 	)
 	return c.Send(sb.String(), markup, tb.ModeMarkdown)
 }
 
-// handleOrgNewCommand creates an organisation.
-//
-// Two forms, because the operator works at both scales: a one-liner for bulk
-// entry and a guided flow when they only have a name to hand.
+func statusLabel(status string) string {
+	switch status {
+	case services.CompanyActive:
+		return "✅ active"
+	case services.CompanyPending:
+		return "⏳ pending approval"
+	case services.CompanySuspended:
+		return "⏸ deactivated"
+	}
+	return status
+}
+
+// handleOrgNewCommand creates an organisation and immediately starts the same
+// guided setup as the New button. A one-line command is still useful for bulk
+// entry; without this it would leave a bare, half-filled organisation behind.
 func (h *AdminHandler) handleOrgNewCommand(c tb.Context) error {
 	a := args(c)
 	if len(a) == 0 {
-		return c.Send("Usage: `/org new <name> [location]`\n\n" +
-			"Example: `/org new Acme Pharma Addis Ababa`")
+		return c.Send("Usage: `/org new <full name>`\n\n" +
+			"Example: `/org new Acme Pharmaceuticals PLC`\n\n" +
+			"The guided setup starts immediately after creation.")
 	}
 
 	ctx := context.Background()
-	name := a[0]
-	location := strings.Join(a[1:], " ")
+	name := strings.Join(a, " ")
 
-	comp, err := h.supabase.CreateCompanyForAdmin(ctx, name, location, c.Sender().ID)
+	comp, err := h.supabase.CreateCompanyForAdmin(ctx, name, c.Sender().ID)
 	if err != nil {
 		if strings.Contains(err.Error(), "already exists") {
 			return c.Send("❌ " + err.Error())
@@ -371,148 +381,72 @@ func (h *AdminHandler) handleOrgNewCommand(c tb.Context) error {
 		return c.Send("❌ Could not create the organisation: " + err.Error())
 	}
 
-	msg := fmt.Sprintf("✅ Created *%s*", comp.Name) +
-		fmt.Sprintf("\nID: `%s`", services.ShortID(comp.ID))
-	if location != "" {
-		msg += fmt.Sprintf("\nLocation: %s", location)
-	}
-	msg += fmt.Sprintf("\nStatus: %s", services.CompanyPending)
-
-	// Licence number and expiry are the first two things worth entering, so they
-	// are offered rather than left as a field the operator has to discover.
-	short := services.ShortID(comp.ID)
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
-		tb.Btn{Text: "🏢 Company info", Data: "org:" + short + ":setup"},
-		tb.Btn{Text: "📄 Add licence", Data: "org:" + short + ":lic"},
-	)
-	inlineRow(markup,
-		tb.Btn{Text: "📦 Add products", Data: "org:" + short + ":import"},
-	)
-	msg += "\n\nNext: \"🏢 Company info\" to enter contact and licence details, " +
-		"or \"/product new\" to add the catalogue."
-	return c.Send(msg, markup)
+	return h.startCompanySetup(c, comp.ID)
 }
 
-// handleLicenses reports organisations whose licence expires soon, or is
-// missing. A lapsed import permit means the organisation cannot legally trade,
-// which makes this one of the highest-value daily views.
+// handleLicenses lists organisations with no licence document. Expiry no
+// longer exists, so the useful daily question is who still needs to upload one.
 func (h *AdminHandler) handleLicenses(c tb.Context) error {
+	paging := services.ParsePaging(args(c))
+	return h.renderMissingLicences(c, paging.Offset)
+}
+
+func (h *AdminHandler) renderMissingLicences(c tb.Context, offset int) error {
 	ctx := context.Background()
-
-	days := 90
-	var offset, limit int
-	if a := args(c); len(a) > 0 {
-		days = services.ParseIntDefault(a[0], 90)
-		if days <= 0 {
-			days = 90
-		}
-		paging := services.ParsePaging(a[1:])
-		offset, limit = paging.Offset, paging.Limit
-	}
-
-	page, err := h.supabase.ExpiringLicences(ctx, days, offset, limit)
+	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
+		MissingLicense:   true,
+		IncludeSuspended: true,
+		Offset:           offset,
+		Limit:            services.DefaultPageSize,
+	})
 	if err != nil {
 		return c.Send("❌ Could not load licences.", errorButtons(dashLicences), tb.ModeMarkdown)
 	}
 	if page.Empty() {
-		return c.Send(fmt.Sprintf("✅ *No licences expiring within %d days.*\n\n"+
-			"Licences are recorded when an organisation is created.", days),
-			nextStepHint("➕ New organisation", dashNewOrg), tb.ModeMarkdown)
+		if offset > 0 {
+			return h.renderMissingLicences(c, 0)
+		}
+		return c.Send("✅ *Every organisation has a licence document on file.*",
+			nextStepHint("🏠 Dashboard", dashHome), tb.ModeMarkdown)
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "📄 *Licences expiring within %d days* — %s\n\n", days, page.Range())
-	for _, l := range page.Items {
-		icon := "🟢"
-		switch {
-		case l.DaysLeft < 0:
-			icon = "🔴"
-		case l.DaysLeft <= 30:
-			icon = "🟠"
-		case l.DaysLeft <= 60:
-			icon = "🟡"
-		}
-		fmt.Fprintf(&sb, "%s *%s*\n   %s · expires %s (%d days)\n   `%s`\n\n",
-			icon, l.CompanyName, l.Number,
-			l.ExpiresAt.Format("2006-01-02"), l.DaysLeft,
-			services.ShortID(l.CompanyID))
+	fmt.Fprintf(&sb, "📄 *Organisations missing a licence document* — %s\n\nTap one to open its details.", page.Range())
+
+	markup := &tb.ReplyMarkup{}
+	for _, org := range page.Items {
+		inlineRow(markup, tb.Btn{
+			Text: truncateLabel(org.Name),
+			Data: "org:" + services.ShortID(org.ID) + ":view",
+		})
 	}
 
-	return SendChunked(c, sb.String(),
-		PageNav("orgs:lic", page.HasPrev(), page.HasNext()),
-		keyboards.RemoveKeyboard())
+	prev := offset - services.DefaultPageSize
+	if prev < 0 {
+		prev = 0
+	}
+	next := offset + services.DefaultPageSize
+	var nav []tb.Btn
+	if page.HasPrev() {
+		nav = append(nav, tb.Btn{Text: "◀ Prev", Data: fmt.Sprintf("orgs:lic:%d", prev)})
+	}
+	if page.HasNext() {
+		nav = append(nav, tb.Btn{Text: "Next ▶", Data: fmt.Sprintf("orgs:lic:%d", next)})
+	}
+	if len(nav) > 0 {
+		inlineRow(markup, nav...)
+	}
+	inlineRow(markup, homeButton())
+	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 
 func daysUntil(t time.Time) int {
 	return int(time.Until(t).Hours() / 24)
 }
 
-// showOrgLicences lists the licence documents on file for an organisation.
-//
-// Links are signed on demand and expire, so this view never hands out a
-// permanent URL for a distributor's import permit.
-func (h *AdminHandler) showOrgLicences(c tb.Context, comp *services.Company) error {
-	ctx := context.Background()
-
-	docs, err := h.supabase.LicencesForCompany(ctx, comp.ID)
-	if err != nil {
-		return c.Send("Could not load licences.")
-	}
-
-	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
-	if err != nil {
-		return c.Send("Could not load that organisation.")
-	}
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "📄 *Licences — %s*\n", profile.Name)
-
-	switch {
-	case profile.LicenseNumber != "":
-		expiry := "—"
-		if profile.LicenseExpiresAt != nil {
-			expiry = profile.LicenseExpiresAt.Format("2006-01-02")
-			if days := daysUntil(*profile.LicenseExpiresAt); days < 90 {
-				expiry += fmt.Sprintf(" (⚠️ %d days)", days)
-			}
-		}
-		fmt.Fprintf(&sb, "Permit %s · expires %s\n", profile.LicenseNumber, expiry)
-	case len(docs) > 0:
-		sb.WriteString("A document is on file but no permit number is recorded.\n")
-	default:
-		sb.WriteString("Nothing on file yet.\n")
-	}
-
-	if len(docs) == 0 {
-		sb.WriteString("\nAttach a PDF or a photograph and it is stored here.\n")
-		return c.Send(sb.String(), tb.ModeMarkdown)
-	}
-
-	sb.WriteString("\n")
-	for _, d := range docs {
-		fmt.Fprintf(&sb, "• %s (%s, %s)\n", d.FileName, humanSize(d.SizeBytes), d.CreatedAt.Format("02 Jan 2006"))
-		if url, err := h.supabase.MediaURL(ctx, h.r2, &d); err == nil {
-			fmt.Fprintf(&sb, "  [Open](%s) _expires in %d min_\n", url, int(services.PresignExpiry.Minutes()))
-		}
-	}
-
-	return c.Send(sb.String(), tb.ModeMarkdown)
-}
-
-// orgButtonLabel names a button for an organisation, disambiguating by status
-// and location so two organisations in the same city are still tellable apart.
+// orgButtonLabel names a button for an organisation. The details belong in the
+// message body; appending them to the label made two organisations in the same
+// city indistinguishable once the label was truncated.
 func orgButtonLabel(o services.CompanySummary) string {
-	mark := "✅"
-	switch o.Status {
-	case services.CompanyPending:
-		mark = "⏳"
-	case services.CompanySuspended:
-		mark = "⏸"
-	}
-	label := mark + " " + truncateLabel(o.Name)
-	if o.Location != "" {
-		label += " · " + truncateLabel(o.Location)
-	}
-	return label
+	return truncateLabel(o.Name)
 }

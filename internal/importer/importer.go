@@ -29,15 +29,19 @@ const MaxRows = 50_000
 // file already in circulation. A supplier's existing export must keep working
 // while the catalogue gains fields.
 var (
-	// ProductCatalogueColumns is the product import format. name is required;
-	// the rest fill in as supplied.
+	// ProductCatalogueColumns is the product import format. A row needs at
+	// least one of generic_name, equipment_name or the legacy name column; the
+	// rest fill in as supplied. number is a spreadsheet row number and is
+	// deliberately ignored.
 	ProductCatalogueColumns = []string{
-		"name", // required
-		"brand", "generic_name", "strength", "dosage_form", "manufacturer", "pack_size",
-		"rx_required", "category", "unit", "price", "stock", "expiry", "notes",
+		"number", "generic_name", "equipment_name", "brand", "dosage_form",
+		"strength", "equipment_info", "expiry", "manufactured_country",
+		"price", "bulk_price", "bulk_min_qty", "units_per_box", "boxes_per_carton",
 	}
-	// ProductCatalogueRequired is the subset an import cannot do without.
-	ProductCatalogueRequired = []string{"name"}
+	// ProductCatalogueRequired is empty because none of the identifying columns
+	// is mandatory on its own: a medicine has a generic name and equipment has
+	// an equipment name. The per-row check in Medicines enforces one of them.
+	ProductCatalogueRequired = []string{}
 
 	// ContactListColumns is the contact import format.
 	ContactListColumns = []string{
@@ -159,6 +163,9 @@ var (
 		"price": true, "stock": true, "expiry": true, "expiry_date": true,
 		"strength": true, "dosage_form": true, "brand": true, "generic_name": true,
 		"manufacturer": true, "pack_size": true, "rx_required": true,
+		"equipment_name": true, "equipment_info": true, "manufactured_country": true,
+		"bulk_price": true, "bulk_min_qty": true, "units_per_box": true,
+		"boxes_per_carton": true,
 	}
 )
 
@@ -188,13 +195,18 @@ func looksLikeHeader(header []string) string {
 // headerAliases maps the column names earlier formats used onto the current
 // ones, so a file written before a rename still lands in the right field.
 var headerAliases = map[string]string{
-	"stock_qty":     "stock",
-	"expiry_date":   "expiry",
-	"phone":         "phone_number",
-	"telephone":     "phone_number",
-	"mobile":        "phone_number",
-	"district":      "region",
-	"category_name": "category",
+	"stock_qty":             "stock",
+	"expiry_date":           "expiry",
+	"phone":                 "phone_number",
+	"telephone":             "phone_number",
+	"mobile":                "phone_number",
+	"district":              "region",
+	"category_name":         "category",
+	"origin_country":        "manufactured_country",
+	"country_of_origin":     "manufactured_country",
+	"manufacturing_country": "manufactured_country",
+	"bulk_min_quantity":     "bulk_min_qty",
+	"minimum_quantity":      "bulk_min_qty",
 }
 
 // normaliseHeader canonicalises a column name: trimmed, lower-cased, with
@@ -231,9 +243,27 @@ func HeaderOf(data string) []string {
 func LooksLikeMedicines(header []string) bool {
 	h := make([]string, len(header))
 	for i, c := range header {
-		h[i] = strings.ToLower(strings.TrimSpace(c))
+		h[i] = normaliseHeader(c)
 	}
-	return hasAll(h, "name", "price", "stock")
+	// A contact list carries a name column too, so one contact-only column is
+	// enough to disqualify the file even when it also looks like a catalogue.
+	if hasAll(h, "phone_number") {
+		return false
+	}
+	identifies := hasAny(h, "name", "generic_name", "equipment_name")
+	hasValueColumn := hasAny(h, "price", "bulk_price", "stock", "expiry")
+	return identifies && hasValueColumn
+}
+
+func hasAny(h []string, want ...string) bool {
+	for _, w := range want {
+		for _, c := range h {
+			if c == w {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func hasAll(h []string, want ...string) bool {
@@ -300,24 +330,63 @@ func Medicines(data string) (*Result[services.Medicine], error) {
 			continue
 		}
 
-		name := field(row, idx, "name")
-		if name == "" {
-			res.Rejected = append(res.Rejected, RowError{Row: line, Field: "name", Msg: "required"})
+		legacyName := field(row, idx, "name")
+		generic := field(row, idx, "generic_name")
+		equipment := field(row, idx, "equipment_name")
+		if legacyName == "" && generic == "" && equipment == "" {
+			res.Rejected = append(res.Rejected, RowError{
+				Row: line, Field: "generic_name",
+				Msg: "required: give a generic name for a medicine or an equipment name",
+			})
+			continue
+		}
+
+		// The kind decides which name is identifying. A file without a
+		// product_type column is inferred: equipment_name alone means
+		// equipment, otherwise the row is a medicine.
+		productType := strings.ToLower(field(row, idx, "product_type"))
+		if productType == "" {
+			if equipment != "" && generic == "" && legacyName == "" {
+				productType = services.ProductTypeEquipment
+			} else {
+				productType = services.ProductTypeMedicine
+			}
+		}
+		if !services.ValidProductType(productType) {
+			res.Rejected = append(res.Rejected, RowError{
+				Row: line, Field: "product_type", Value: productType,
+				Msg: "expected medicine or equipment",
+			})
 			continue
 		}
 
 		m := services.Medicine{
-			Name:         name,
-			Brand:        field(row, idx, "brand"),
-			GenericName:  field(row, idx, "generic_name"),
-			Strength:     field(row, idx, "strength"),
-			DosageForm:   strings.ToLower(field(row, idx, "dosage_form")),
-			Manufacturer: field(row, idx, "manufacturer"),
-			PackSize:     field(row, idx, "pack_size"),
-			RxRequired:   parseBool(field(row, idx, "rx_required"), false),
-			Category:     field(row, idx, "category"),
-			Unit:         field(row, idx, "unit"),
-			Notes:        field(row, idx, "notes"),
+			Name:          legacyName,
+			Brand:         field(row, idx, "brand"),
+			GenericName:   generic,
+			EquipmentName: equipment,
+			EquipmentInfo: field(row, idx, "equipment_info"),
+			OriginCountry: field(row, idx, "manufactured_country"),
+			Strength:      field(row, idx, "strength"),
+			DosageForm:    strings.ToLower(field(row, idx, "dosage_form")),
+			Manufacturer:  field(row, idx, "manufacturer"),
+			PackSize:      field(row, idx, "pack_size"),
+			RxRequired:    parseBool(field(row, idx, "rx_required"), false),
+			Category:      field(row, idx, "category"),
+			Unit:          field(row, idx, "unit"),
+			Notes:         field(row, idx, "notes"),
+			ProductType:   productType,
+		}
+		if m.Name == "" {
+			m.Name = services.ComposeProductName(m.ProductType, m.Brand, m.GenericName,
+				m.EquipmentName, m.Strength)
+		}
+		if m.Name == "" || m.Name == "Unnamed product" {
+			res.Rejected = append(res.Rejected, RowError{
+				Row: line, Field: "generic_name",
+				Msg: "could not build a product name from the row",
+			})
+			continue
 		}
 
 		// A row is imported whole or not at all. Importing a catalogue entry
@@ -337,19 +406,46 @@ func Medicines(data string) (*Result[services.Medicine], error) {
 				m.Price = price
 			}
 		}
-		if v := field(row, idx, "stock"); v != "" {
-			stock, serr := strconv.Atoi(v)
+		if v := field(row, idx, "bulk_price"); v != "" {
+			price, perr := strconv.ParseFloat(strings.ReplaceAll(v, ",", ""), 64)
 			switch {
-			case serr != nil:
+			case perr != nil:
 				bad = true
-				res.Rejected = append(res.Rejected, RowError{Row: line, Field: "stock", Value: v, Msg: "not a whole number"})
-			case stock < 0:
+				res.Rejected = append(res.Rejected, RowError{Row: line, Field: "bulk_price", Value: v, Msg: "not a number"})
+			case price < 0:
 				bad = true
-				res.Rejected = append(res.Rejected, RowError{Row: line, Field: "stock", Value: v, Msg: "must not be negative"})
+				res.Rejected = append(res.Rejected, RowError{Row: line, Field: "bulk_price", Value: v, Msg: "must not be negative"})
 			default:
-				m.StockQty = stock
+				m.BulkPrice = price
 			}
 		}
+
+		for _, f := range []struct {
+			name string
+			dest *int
+		}{
+			{"stock", &m.StockQty},
+			{"bulk_min_qty", &m.BulkMinQty},
+			{"units_per_box", &m.UnitsPerBox},
+			{"boxes_per_carton", &m.BoxesPerCarton},
+		} {
+			v := field(row, idx, f.name)
+			if v == "" {
+				continue
+			}
+			n, nerr := strconv.Atoi(strings.ReplaceAll(v, ",", ""))
+			switch {
+			case nerr != nil:
+				bad = true
+				res.Rejected = append(res.Rejected, RowError{Row: line, Field: f.name, Value: v, Msg: "not a whole number"})
+			case n < 0:
+				bad = true
+				res.Rejected = append(res.Rejected, RowError{Row: line, Field: f.name, Value: v, Msg: "must not be negative"})
+			default:
+				*f.dest = n
+			}
+		}
+
 		if v := field(row, idx, "expiry"); v != "" {
 			t, derr := time.Parse("2006-01-02", v)
 			if derr != nil {
