@@ -86,6 +86,23 @@ func TestImporterSelfServiceBoundaries(t *testing.T) {
 		t.Fatalf("re-approve: %v", err)
 	}
 
+	// An admin correcting a draft must not accidentally queue it for review.
+	draft, err := c.CreateProduct(ctx, NewProduct{
+		CompanyID:   companyID,
+		Name:        fmt.Sprintf("Zz Draft %d", suffix),
+		ProductType: ProductTypeMedicine,
+		Strength:    "250mg",
+	}, 1)
+	if err != nil {
+		t.Fatalf("create draft: %v", err)
+	}
+	if _, err := c.UpdateProduct(ctx, companyID, draft.ID, 1, map[string]string{"strength": "500mg"}); err != nil {
+		t.Fatalf("draft identity edit: %v", err)
+	}
+	if status = productStatus(t, c, draft.ID); status != PromotionDraft {
+		t.Fatalf("draft identity edit must stay draft, got %q", status)
+	}
+
 	// Pausing is reversible and takes the product out of the buyer offers feed.
 	if !offersContain(t, c, companyID, created.ID) {
 		t.Fatal("approved importer product should appear in approved offers")

@@ -245,10 +245,6 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 			break
 		}
 	}
-	if identityChanged {
-		values["promotion_status"] = PromotionSubmitted
-		values["promotion_requested_at"] = time.Now()
-	}
 
 	columns := make([]string, 0, len(values))
 	for column := range values {
@@ -256,11 +252,21 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 	}
 	sort.Strings(columns)
 
-	setClause := make([]string, 0, len(columns))
+	setClause := make([]string, 0, len(columns)+2)
 	args := []any{companyID, productID}
 	for i, column := range columns {
 		args = append(args, values[column])
 		setClause = append(setClause, fmt.Sprintf("%s = $%d", column, i+3))
+	}
+	if identityChanged {
+		// Only an approved product loses its approval. A draft stays a draft
+		// and a rejected row stays rejected until it is resubmitted; otherwise
+		// an ordinary admin correction would silently queue it for review.
+		setClause = append(setClause,
+			fmt.Sprintf("promotion_status = CASE WHEN promotion_status = '%s' THEN '%s' ELSE promotion_status END",
+				PromotionApproved, PromotionSubmitted),
+			"promotion_requested_at = CASE WHEN promotion_status = 'approved' THEN now() ELSE promotion_requested_at END",
+		)
 	}
 
 	// Scoped by company_id as well as id: a short id resolved to the wrong
