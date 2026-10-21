@@ -128,7 +128,7 @@ func assertDashboard(t *testing.T, markup *tb.ReplyMarkup, resuming, pending boo
 		dashNewOrg: false,
 		dashOrgs:   false, dashImport: false, dashCampaign: false,
 		dashStaff: false, dashLicences: false, dashTemplate: false,
-		dashChannel: false,
+		dashChannel: false, "promo:start": false,
 	}
 	if resuming {
 		want[dashResume] = false

@@ -211,6 +211,18 @@ func main() {
 		}
 	}
 
+	// Validate the sender organisation once. A stale id would otherwise fail
+	// only when an operator reached the last step of the composer.
+	if id := strings.TrimSpace(cfg.SenderOrgID); id != "" {
+		if profile, err := supabase.LoadCompanyProfile(context.Background(), id); err != nil {
+			log.Printf("WARNING: SENDER_ORG_ID %s cannot be loaded: %v", id, err)
+		} else if !services.ValidSenderOrgType(profile.OrgType) {
+			log.Printf("WARNING: SENDER_ORG_ID %s has org_type %q; campaigns must be owned by the operator or a distributor", id, profile.OrgType)
+		} else {
+			log.Printf("sender organisation: %s (%s)", profile.Name, id)
+		}
+	}
+
 	// File storage for licences and product photos. A failure here is not fatal:
 	// the catalogue, campaigns and contact lists all work without it, so the
 	// bot starts and simply refuses uploads with a clear message.
@@ -251,6 +263,9 @@ func main() {
 	// the importer view to return to. Both sides are wired before any update.
 	importerHandler := handlers.NewImporterHandler(bot, supabase, adminHandler)
 	adminHandler.WithImporterHandler(importerHandler)
+	// The cross-organisation composer dispatches through the same sender as the
+	// legacy /compose flow, so pacing and channel routing cannot diverge.
+	adminHandler.WithCampaignSender(promoterHandler.Sender())
 	companyHandler.WithImporterHandler(importerHandler)
 	// The promoter menu predates the dashboard, and Telegram keeps a reply
 	// keyboard on screen until it is removed. Operators tapping the old buttons

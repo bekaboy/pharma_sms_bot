@@ -189,7 +189,8 @@ func (c *SupabaseClient) TelegramProductImageKey(ctx context.Context, companyID 
 		SELECT md.object_key
 		  FROM medicines m
 		  JOIN media md ON md.id = m.image_media_id
-		 WHERE m.id = ANY($1::uuid[]) AND m.company_id = $2
+		 WHERE m.id = ANY($1::uuid[])
+		   AND ($2 = '' OR m.company_id::text = $2)
 		 ORDER BY md.created_at
 		 LIMIT 1
 	`, medicineIDs, companyID).Scan(&objectKey)

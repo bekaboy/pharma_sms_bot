@@ -257,6 +257,7 @@ func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 	)
 	inlineRow(m,
 		tb.Btn{Text: "📨 Campaigns", Data: dashCampaign},
+		tb.Btn{Text: "🚀 New promotion", Data: "promo:start"},
 		tb.Btn{Text: "📣 Channel", Data: dashChannel},
 		tb.Btn{Text: "👥 Staff", Data: dashStaff},
 	)

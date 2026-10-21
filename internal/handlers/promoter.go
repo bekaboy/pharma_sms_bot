@@ -40,6 +40,12 @@ func (h *PromoterHandler) WithAdminHandler(a *AdminHandler) *PromoterHandler {
 	return h
 }
 
+// Sender exposes the configured campaign sender so the admin composer uses
+// exactly the same pacing, channel routing and billing behaviour as /compose.
+func (h *PromoterHandler) Sender() *services.CampaignSender {
+	return h.newSender()
+}
+
 func NewPromoterHandler(bot *tb.Bot, supabase *services.SupabaseClient, fsm *fsm.Manager, httpsms *services.HTTPSMSClient, allowed map[int64]bool, cfg config.Config, telegram *services.TelegramSender, r2 *services.R2Client) *PromoterHandler {
 	return &PromoterHandler{
 		bot:      bot,

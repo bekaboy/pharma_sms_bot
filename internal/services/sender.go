@@ -849,7 +849,10 @@ func (s *CampaignSender) route(ctx context.Context, campaignID string, recipient
 
 	photoURL := ""
 	if channel != ChannelSMS {
-		if imageKey, err := s.supabase.TelegramProductImageKey(ctx, companyID, medicineIDs); err != nil {
+		// Product ids are authoritative and may belong to different importers
+		// in a cross-organisation promotion, so the sender must not filter the
+		// image by the campaign's owning company.
+		if imageKey, err := s.supabase.TelegramProductImageKey(ctx, "", medicineIDs); err != nil {
 			log.Printf("campaign %s: could not resolve a product image: %v", ShortID(campaignID), err)
 		} else if imageKey != "" && s.publicURL != nil {
 			photoURL = s.publicURL(imageKey)

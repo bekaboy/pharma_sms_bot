@@ -41,6 +41,9 @@ type AdminHandler struct {
 	// httpsms sends the importer invite by SMS. Optional: without it the link is
 	// still generated and can be forwarded by hand.
 	httpsms *services.HTTPSMSClient
+	// campaigns dispatches a promotion composed for the sender organisation.
+	// Optional: the composer reports that sending is unavailable.
+	campaigns *services.CampaignSender
 }
 
 // WithBuyerHandler lets the self-link flow continue straight into the
@@ -63,6 +66,13 @@ func (h *AdminHandler) handleImporterCallback(c tb.Context, data string) error {
 // catalogue, not the admin edit grid.
 func (h *AdminHandler) WithImporterHandler(i *ImporterHandler) *AdminHandler {
 	h.importer = i
+	return h
+}
+
+// WithCampaignSender lets the cross-organisation composer dispatch directly,
+// reusing the same pacing and routing as the legacy promoter.
+func (h *AdminHandler) WithCampaignSender(s *services.CampaignSender) *AdminHandler {
+	h.campaigns = s
 	return h
 }
 
@@ -103,6 +113,7 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/staff/remove", g(h.handleStaffRemove))
 	h.bot.Handle("/staff/role", g(h.handleStaffRole))
 	h.bot.Handle("/channel", g(h.handleChannelCommand))
+	h.bot.Handle("/promo", g(h.handlePromoCommand))
 }
 
 // args returns the words after the command, e.g. /org approve CODE -> ["approve","CODE"]

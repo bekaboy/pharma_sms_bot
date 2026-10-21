@@ -424,6 +424,16 @@ func (c *SupabaseClient) ListBuyers(ctx context.Context, companyID string, filte
 		args = append(args, tag)
 		i++
 	}
+	if tier, ok := filters["tier"]; ok && tier != "" {
+		query += fmt.Sprintf(" AND tier = $%d", i)
+		args = append(args, tier)
+		i++
+	}
+	if name, ok := filters["company_name"]; ok && name != "" {
+		query += fmt.Sprintf(" AND company_name = $%d", i)
+		args = append(args, name)
+		i++
+	}
 
 	// Consent filter, on by default: opt_in = false means do not contact.
 	if v, ok := filters["_include_opted_out"]; !ok || v == "" || v == "false" {
@@ -463,6 +473,16 @@ func (c *SupabaseClient) CountBuyers(ctx context.Context, companyID string, filt
 	if tag, ok := filters["tag"]; ok && tag != "" {
 		query += fmt.Sprintf(" AND $%d = ANY(tags)", i)
 		args = append(args, tag)
+		i++
+	}
+	if tier, ok := filters["tier"]; ok && tier != "" {
+		query += fmt.Sprintf(" AND tier = $%d", i)
+		args = append(args, tier)
+		i++
+	}
+	if name, ok := filters["company_name"]; ok && name != "" {
+		query += fmt.Sprintf(" AND company_name = $%d", i)
+		args = append(args, name)
 		i++
 	}
 

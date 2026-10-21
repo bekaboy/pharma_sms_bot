@@ -28,15 +28,20 @@ func (h *AdminHandler) handleChannelCommand(c tb.Context) error {
 }
 
 // senderCompany resolves the organisation that owns campaigns and channel
-// posts: SENDER_ORG_ID when set, otherwise the oldest active organisation.
+// posts: SENDER_ORG_ID when set, otherwise the non-wholesaler with the largest
+// contact audience.
 func (h *AdminHandler) senderCompany(ctx context.Context) (string, error) {
 	if id := strings.TrimSpace(h.cfg.SenderOrgID); id != "" {
-		if _, err := h.supabase.LoadCompanyProfile(ctx, id); err != nil {
+		profile, err := h.supabase.LoadCompanyProfile(ctx, id)
+		if err != nil {
 			return "", fmt.Errorf("SENDER_ORG_ID %s: %w", id, err)
+		}
+		if !services.ValidSenderOrgType(profile.OrgType) {
+			return "", fmt.Errorf("SENDER_ORG_ID %s has org_type %q; campaigns must be owned by the operator or a distributor", id, profile.OrgType)
 		}
 		return id, nil
 	}
-	return h.supabase.FirstCompanyID(ctx)
+	return h.supabase.SenderCompanyID(ctx)
 }
 
 func (h *AdminHandler) renderChannelStart(c tb.Context) error {

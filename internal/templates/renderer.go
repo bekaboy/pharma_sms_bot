@@ -50,11 +50,15 @@ type TemplateData struct {
 }
 
 type MedicineData struct {
-	Name     string  `json:"name"`
-	Category string  `json:"category"`
-	Price    float64 `json:"price"`
-	Unit     string  `json:"unit"`
-	Stock    int     `json:"stock"`
+	Name        string  `json:"name"`
+	Category    string  `json:"category"`
+	Price       float64 `json:"price"`
+	Unit        string  `json:"unit"`
+	Stock       int     `json:"stock"`
+	Brand       string  `json:"brand,omitempty"`
+	GenericName string  `json:"generic_name,omitempty"`
+	Strength    string  `json:"strength,omitempty"`
+	Form        string  `json:"dosage_form,omitempty"`
 }
 
 // ===================== Built-in Templates =====================

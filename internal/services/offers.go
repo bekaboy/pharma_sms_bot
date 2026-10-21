@@ -150,3 +150,40 @@ func (c *SupabaseClient) FirstCompanyID(ctx context.Context) (string, error) {
 	}
 	return id, nil
 }
+
+// SenderCompanyID picks the campaign owner when SENDER_ORG_ID is unset: the
+// non-wholesaler organisation with the most opted-in contacts. The oldest
+// organisation is a poor proxy on a real install, where the first row is often
+// a branch with no audience.
+func (c *SupabaseClient) SenderCompanyID(ctx context.Context) (string, error) {
+	var id string
+	err := c.pool.QueryRow(ctx, `
+		SELECT c.id::text
+		  FROM companies c
+		  LEFT JOIN buyers b ON b.company_id = c.id AND b.opt_in = true
+		 WHERE c.deleted_at IS NULL
+		   AND COALESCE(c.org_type, '') IN ('', 'distributor')
+		 GROUP BY c.id, c.created_at
+		 ORDER BY count(b.id) DESC, c.created_at ASC
+		 LIMIT 1
+	`).Scan(&id)
+	if errors.Is(err, errNoRowsSentinel) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return id, nil
+}
+
+// ValidSenderOrgType reports whether an organisation may own campaigns.
+// Wholesalers are recipients, and importers supply the products; the sending
+// side belongs to the operator (empty type on fresh installs) or a distributor.
+func ValidSenderOrgType(orgType string) bool {
+	switch orgType {
+	case "", "distributor":
+		return true
+	default:
+		return false
+	}
+}

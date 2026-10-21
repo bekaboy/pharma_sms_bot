@@ -271,3 +271,35 @@ func (c *SupabaseClient) StagedRecipientsFor(ctx context.Context, campaignID str
 	}
 	return out, rows.Err()
 }
+
+// EnqueueCampaignRecipientsForBuyers queues an explicit audience. The composer
+// segments by region, tier or company, so it cannot use the "every opted-in
+// contact" query: staging all of them would silently widen the campaign.
+func (c *SupabaseClient) EnqueueCampaignRecipientsForBuyers(ctx context.Context, campaignID, companyID string, buyerIDs []string) (int, error) {
+	if len(buyerIDs) == 0 {
+		return 0, nil
+	}
+	tag, err := c.pool.Exec(ctx, `
+		INSERT INTO campaign_messages (campaign_id, buyer_id, phone_number, status)
+		SELECT $1, b.id, b.phone_number, $2
+		  FROM buyers b
+		 WHERE b.company_id = $3
+		   AND b.id::text = ANY($4::text[])
+		   AND b.opt_in = true
+		ON CONFLICT (campaign_id, phone_number) DO NOTHING
+	`, campaignID, MsgPending, companyID, buyerIDs)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// SetCampaignChannel stores the delivery route before the first send.
+func (c *SupabaseClient) SetCampaignChannel(ctx context.Context, campaignID, channel string) error {
+	if _, err := NormaliseChannel(channel); err != nil {
+		return err
+	}
+	_, err := c.pool.Exec(ctx,
+		`UPDATE campaigns SET channel = $2 WHERE id = $1`, campaignID, channel)
+	return err
+}

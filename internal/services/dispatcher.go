@@ -477,7 +477,7 @@ func (c *SupabaseClient) templateByID(ctx context.Context, id string) (*Template
 // caller turns into a plain availability line rather than sending nothing.
 func renderCampaignBody(company *Company, phone string, medicines []Medicine, tmpl *Template) string {
 	if tmpl != nil && strings.TrimSpace(tmpl.Content) != "" {
-		if out, err := RenderTemplateContent(tmpl.Name, tmpl.Content, phone, medicines); err == nil {
+		if out, err := RenderTemplateContentForCompany(tmpl.Name, tmpl.Content, company.Name, phone, medicines); err == nil {
 			return out
 		}
 	}
@@ -489,18 +489,34 @@ func renderCampaignBody(company *Company, phone string, medicines []Medicine, tm
 // The templates package owns the rendering, so the shape conversion lives here
 // rather than duplicating it in each caller.
 func RenderTemplateContent(name, content, phone string, medicines []Medicine) (string, error) {
-	data := templates.TemplateData{
-		Phone:     phone,
-		Medicines: make([]templates.MedicineData, 0, len(medicines)),
-	}
+	return RenderTemplateContentForCompany(name, content, "", phone, medicines)
+}
+
+// RenderTemplateContentForCompany includes the sender's name, which the
+// promotional templates use. The old helper left company_name blank, so every
+// stored template rendered a message with no sender in it.
+func RenderTemplateContentForCompany(name, content, companyName, phone string, medicines []Medicine) (string, error) {
+	// Templates are written with snake_case placeholders ({{company_name}}),
+	// while raymond resolves struct fields by their Go names. Passing a map is
+	// what makes the stored templates render at all.
+	items := make([]map[string]any, 0, len(medicines))
 	for _, m := range medicines {
-		data.Medicines = append(data.Medicines, templates.MedicineData{
-			Name:     m.Name,
-			Category: m.Category,
-			Price:    m.Price,
-			Unit:     m.Unit,
-			Stock:    m.StockQty,
+		items = append(items, map[string]any{
+			"name":         m.Name,
+			"category":     m.Category,
+			"price":        m.Price,
+			"unit":         m.Unit,
+			"stock":        m.StockQty,
+			"brand":        m.Brand,
+			"generic_name": m.GenericName,
+			"strength":     m.Strength,
+			"dosage_form":  m.DosageForm,
 		})
+	}
+	data := map[string]any{
+		"company_name": companyName,
+		"phone":        phone,
+		"medicines":    items,
 	}
 	return templates.RenderContent(name, content, data)
 }
