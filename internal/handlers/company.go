@@ -38,6 +38,14 @@ type CompanyHandler struct {
 	// company registration conversation. Optional: without it /start falls back
 	// to the company flow.
 	buyers *BuyerHandler
+	// importer routes a bound importer to their own menu.
+	importer *ImporterHandler
+}
+
+// WithImporterHandler attaches the importer path to /start.
+func (h *CompanyHandler) WithImporterHandler(importer *ImporterHandler) *CompanyHandler {
+	h.importer = importer
+	return h
 }
 
 // WithBuyerHandler attaches the wholesaler path to /start.
@@ -133,6 +141,9 @@ func (h *CompanyHandler) handleStart(c tb.Context) error {
 		if _, ok := services.ParseSelfLink(args[1]); ok && h.imports != nil {
 			return h.imports.handleSelfLink(c)
 		}
+		if token, ok := strings.CutPrefix(args[1], "i_"); ok && h.importer != nil {
+			return h.importer.HandleInviteStart(c, token)
+		}
 		inviteCode := args[1]
 		return h.startRegistration(c, inviteCode)
 	}
@@ -142,6 +153,12 @@ func (h *CompanyHandler) handleStart(c tb.Context) error {
 	// /start b_<phone> is how they become linked in the first place, and
 	// /start <invite_code> is still a company registration.
 	ctx := context.Background()
+	if h.importer != nil {
+		profile, err := h.supabase.FindImporterForChat(ctx, c.Sender().ID)
+		if err == nil && profile != nil {
+			return h.importer.RenderBoundMenu(c)
+		}
+	}
 	if h.buyers != nil {
 		buyer, err := h.supabase.FindBuyerByChatID(ctx, c.Sender().ID)
 		if err == nil && buyer != nil {
@@ -309,6 +326,14 @@ func (h *CompanyHandler) handleAddMedicine(c tb.Context) error {
 	company := h.requireActiveCompany(ctx, c)
 	if company == nil {
 		return nil
+	}
+
+	// Importers use the shared 15-field builder so their rows start submitted
+	// for review. The legacy flow remains reachable only by owners.
+	if h.importer != nil {
+		if profile, err := h.supabase.FindImporterForChat(ctx, c.Sender().ID); err == nil && profile != nil {
+			return h.importer.StartAddProduct(c)
+		}
 	}
 
 	if err := h.fsm.StartAddMedicine(ctx, c.Sender().ID); err != nil {

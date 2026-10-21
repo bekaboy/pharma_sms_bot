@@ -170,7 +170,7 @@ func (s *CampaignSender) WithSelfLink(fn func(phone string) string) *CampaignSen
 // SelfLinkURL builds a t.me deep link for a phone, or nil when the username is
 // empty. The payload is the same b_<base64 phone> that handleSelfLink expects.
 func SelfLinkURL(username string) func(phone string) string {
-	username = strings.TrimPrefix(strings.TrimSpace(username), "@")
+	username = normalizeBotUsername(username)
 	if username == "" {
 		return nil
 	}

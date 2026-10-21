@@ -52,6 +52,8 @@ func TestRecipientCallbacksStayOpen(t *testing.T) {
 		"med:m1",
 		"tmpl:t1",
 		"confirm:compose:yes",
+		"own:list:0",
+		"own:new",
 		"med_done",
 		"cancel",
 	} {

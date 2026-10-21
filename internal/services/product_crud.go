@@ -22,6 +22,16 @@ import (
 // a CSV header or a callback payload has to be matched against this set first.
 // It also keeps callers away from id, company_id, promotion_status and the media
 // ids, which are managed by their own operations.
+// productIdentityColumns are the fields that change what a product is, rather
+// than what it costs. Editing any of them sends an approved product back for
+// review.
+var productIdentityColumns = map[string]bool{
+	"name": true, "brand": true, "generic_name": true, "strength": true,
+	"dosage_form": true, "manufacturer": true, "rx_required": true,
+	"product_type": true, "equipment_name": true, "equipment_info": true,
+	"origin_country": true, "expiry_date": true,
+}
+
 var medicineWritableColumns = map[string]bool{
 	"name": true, "category": true, "unit": true, "price": true,
 	"stock_qty": true, "expiry_date": true, "notes": true,
@@ -224,6 +234,22 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 		}
 	}
 
+	// Identity and claims edits invalidate an approval: the product that was
+	// approved is no longer the product on the row. Commercial fields (price,
+	// stock, packaging) stay live so an importer can correct a price without
+	// disappearing from the catalogue.
+	identityChanged := false
+	for key := range values {
+		if productIdentityColumns[key] {
+			identityChanged = true
+			break
+		}
+	}
+	if identityChanged {
+		values["promotion_status"] = PromotionSubmitted
+		values["promotion_requested_at"] = time.Now()
+	}
+
 	columns := make([]string, 0, len(values))
 	for column := range values {
 		columns = append(columns, column)
@@ -299,6 +325,9 @@ type NewProduct struct {
 	BulkMinQty     int
 	UnitsPerBox    int
 	BoxesPerCarton int
+	// PromotionStatus defaults to draft for an admin-built product. Importer
+	// self-service starts at submitted so the operator sees it for review.
+	PromotionStatus string
 }
 
 // CreateProduct inserts a product, or reports that the organisation already
@@ -335,6 +364,14 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 	if !ValidProductType(in.ProductType) {
 		return nil, fmt.Errorf("product_type must be medicine or equipment")
 	}
+	if in.PromotionStatus == "" {
+		in.PromotionStatus = PromotionDraft
+	}
+
+	var requestedAt any
+	if in.PromotionStatus == PromotionSubmitted {
+		requestedAt = time.Now()
+	}
 
 	normalised := NormalizeProductName(in.Name)
 
@@ -354,15 +391,17 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 			company_id, name, normalised_name, category, unit, price, stock_qty, expiry_date, notes,
 			brand, generic_name, strength, dosage_form, manufacturer, pack_size, rx_required, stock_updated_at,
 			product_type, equipment_name, equipment_info, origin_country,
-			bulk_price, bulk_min_qty, units_per_box, boxes_per_carton
+			bulk_price, bulk_min_qty, units_per_box, boxes_per_carton,
+			promotion_status, promotion_requested_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now(),
-		          $17,$18,$19,$20,$21,$22,$23,$24)
+		          $17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 		RETURNING id
 	`, in.CompanyID, in.Name, normalised, in.Category, in.Unit, in.Price, in.StockQty,
 		in.ExpiryDate, in.Notes, in.Brand, in.GenericName, in.Strength, in.DosageForm,
 		in.Manufacturer, in.PackSize, in.RxRequired,
 		in.ProductType, in.EquipmentName, in.EquipmentInfo, in.OriginCountry,
-		in.BulkPrice, in.BulkMinQty, in.UnitsPerBox, in.BoxesPerCarton)
+		in.BulkPrice, in.BulkMinQty, in.UnitsPerBox, in.BoxesPerCarton,
+		in.PromotionStatus, requestedAt)
 
 	var id string
 	if err := row.Scan(&id); err != nil {

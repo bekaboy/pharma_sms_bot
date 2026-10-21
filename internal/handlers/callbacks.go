@@ -84,6 +84,10 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleProductDeleteCallback}, true
 	case strings.HasPrefix(data, "ptype:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductTypeCallback}, true
+	case strings.HasPrefix(data, "own:"):
+		// Public, like the buyer menu: the importer is resolved from the chat id
+		// and the company is never taken from the payload.
+		return callbackRoute{handler: h.admin.handleImporterCallback}, true
 	case strings.HasPrefix(data, "b:"):
 		// Public: the wholesaler pressing their own menu buttons. The buyer is
 		// resolved from the chat id inside the handler, never from this payload.
@@ -104,6 +108,8 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleDashboardCell}, true
 	case strings.HasPrefix(data, "chn:"):
 		return callbackRoute{admin: true, handler: h.admin.handleChannelCallback}, true
+	case strings.HasPrefix(data, "orgi:"):
+		return callbackRoute{admin: true, handler: h.admin.handleOrgInviteCallback}, true
 	case strings.HasPrefix(data, "appr:"), strings.HasPrefix(data, "rej:"):
 		return callbackRoute{admin: true, handler: h.admin.handleApprovalCallback}, true
 	case strings.HasPrefix(data, "staff:"):

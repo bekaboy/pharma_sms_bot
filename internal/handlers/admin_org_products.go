@@ -337,6 +337,11 @@ func (h *AdminHandler) handleProductEditFieldStep(c tb.Context, ctx context.Cont
 	if err != nil {
 		return nil
 	}
+	if h.importer != nil {
+		if profile, err := h.supabase.FindImporterForChat(ctx, userID); err == nil && profile != nil {
+			return h.importer.showProduct(c, profile, services.ShortID(product.ID))
+		}
+	}
 	return h.showProductEditMenu(c, product)
 }
 

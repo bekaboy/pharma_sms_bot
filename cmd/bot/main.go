@@ -244,9 +244,14 @@ func main() {
 	// Built before the text router, which dispatches into the admin builders
 	// (the guided company setup and product builder) as well as the company and
 	// promoter flows.
-	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender)
+	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender, httpsms)
 	adminHandler.RegisterRoutes()
 	adminHandler.WithBuyerHandler(buyerHandler)
+	// The importer flow reuses the admin product builder, and the builder needs
+	// the importer view to return to. Both sides are wired before any update.
+	importerHandler := handlers.NewImporterHandler(bot, supabase, adminHandler)
+	adminHandler.WithImporterHandler(importerHandler)
+	companyHandler.WithImporterHandler(importerHandler)
 	// The promoter menu predates the dashboard, and Telegram keeps a reply
 	// keyboard on screen until it is removed. Operators tapping the old buttons
 	// are redirected to the dashboard rather than into a campaign flow.

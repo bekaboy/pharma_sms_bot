@@ -35,6 +35,12 @@ type AdminHandler struct {
 	// buyers renders the wholesaler menu after a self-link. Optional: without it
 	// the link still succeeds and the contact gets the static confirmation.
 	buyers *BuyerHandler
+	// importer renders the importer's own catalogue after the shared product
+	// builder finishes. Optional: the admin builder works without it.
+	importer *ImporterHandler
+	// httpsms sends the importer invite by SMS. Optional: without it the link is
+	// still generated and can be forwarded by hand.
+	httpsms *services.HTTPSMSClient
 }
 
 // WithBuyerHandler lets the self-link flow continue straight into the
@@ -44,10 +50,26 @@ func (h *AdminHandler) WithBuyerHandler(buyers *BuyerHandler) *AdminHandler {
 	return h
 }
 
-func NewAdminHandler(bot *tb.Bot, supabase *services.SupabaseClient, manager *fsm.Manager, az *authz.Authorizer, r2 *services.R2Client, cfg config.Config, telegram *services.TelegramSender) *AdminHandler {
+// handleImporterCallback is the public entry point for the own: namespace.
+func (h *AdminHandler) handleImporterCallback(c tb.Context, data string) error {
+	if h.importer == nil {
+		return c.Respond(&tb.CallbackResponse{Text: "Importer menu unavailable", ShowAlert: true})
+	}
+	return h.importer.HandleCallback(c, data)
+}
+
+// WithImporterHandler closes the loop for the shared product builder: after an
+// importer adds or edits a product, the next screen must be the importer's
+// catalogue, not the admin edit grid.
+func (h *AdminHandler) WithImporterHandler(i *ImporterHandler) *AdminHandler {
+	h.importer = i
+	return h
+}
+
+func NewAdminHandler(bot *tb.Bot, supabase *services.SupabaseClient, manager *fsm.Manager, az *authz.Authorizer, r2 *services.R2Client, cfg config.Config, telegram *services.TelegramSender, httpsms *services.HTTPSMSClient) *AdminHandler {
 	return &AdminHandler{
 		bot: bot, supabase: supabase, fsm: manager, authz: az, r2: r2,
-		cfg: cfg, telegram: telegram,
+		cfg: cfg, telegram: telegram, httpsms: httpsms,
 	}
 }
 

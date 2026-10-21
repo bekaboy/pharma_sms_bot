@@ -63,6 +63,13 @@ func (h *AdminHandler) handleProductNewCommand(c tb.Context) error {
 // startProductCreate is the single entry point for the builder, shared by the
 // typed command and the inline buttons.
 func (h *AdminHandler) startProductCreate(c tb.Context, orgRef string) error {
+	return h.startProductCreateFor(c, orgRef, "")
+}
+
+// startProductCreateFor starts the shared builder with an optional promotion
+// status. Importer self-service passes submitted; the admin path leaves it
+// empty, which CreateProduct defaults to draft.
+func (h *AdminHandler) startProductCreateFor(c tb.Context, orgRef, promotionStatus string) error {
 	ctx := context.Background()
 	h.clearLicenceUploadState(ctx, c.Sender().ID)
 	comp, err := h.resolveCompanyForInput(ctx, orgRef)
@@ -75,6 +82,9 @@ func (h *AdminHandler) startProductCreate(c tb.Context, orgRef string) error {
 	data := map[string]string{
 		"company_id": comp.ID,
 		"org_short":  services.ShortID(comp.ID),
+	}
+	if promotionStatus != "" {
+		data["promotion_status"] = promotionStatus
 	}
 	if err := h.fsm.SetState(ctx, c.Sender().ID, fsm.StateProductCreate, data, 0); err != nil {
 		return c.Send("❌ Could not start the product builder: " + err.Error())
@@ -176,22 +186,23 @@ func (h *AdminHandler) finishProductCreate(c tb.Context, ctx context.Context, us
 	}
 
 	in := services.NewProduct{
-		CompanyID:      d["company_id"],
-		ProductType:    productType,
-		GenericName:    d["generic_name"],
-		EquipmentName:  d["equipment_name"],
-		Brand:          d["brand"],
-		Strength:       d["strength"],
-		DosageForm:     strings.ToLower(d["dosage_form"]),
-		EquipmentInfo:  d["equipment_info"],
-		OriginCountry:  d["origin_country"],
-		ExpiryDate:     expiry,
-		Price:          services.ParsePrice(d["price"]),
-		BulkPrice:      services.ParsePrice(d["bulk_price"]),
-		BulkMinQty:     services.ParseIntDefault(d["bulk_min_qty"], 0),
-		UnitsPerBox:    services.ParseIntDefault(d["units_per_box"], 0),
-		BoxesPerCarton: services.ParseIntDefault(d["boxes_per_carton"], 0),
-		StockQty:       services.ParseIntDefault(d["stock"], 0),
+		CompanyID:       d["company_id"],
+		ProductType:     productType,
+		GenericName:     d["generic_name"],
+		EquipmentName:   d["equipment_name"],
+		Brand:           d["brand"],
+		Strength:        d["strength"],
+		DosageForm:      strings.ToLower(d["dosage_form"]),
+		EquipmentInfo:   d["equipment_info"],
+		OriginCountry:   d["origin_country"],
+		ExpiryDate:      expiry,
+		Price:           services.ParsePrice(d["price"]),
+		BulkPrice:       services.ParsePrice(d["bulk_price"]),
+		BulkMinQty:      services.ParseIntDefault(d["bulk_min_qty"], 0),
+		UnitsPerBox:     services.ParseIntDefault(d["units_per_box"], 0),
+		BoxesPerCarton:  services.ParseIntDefault(d["boxes_per_carton"], 0),
+		StockQty:        services.ParseIntDefault(d["stock"], 0),
+		PromotionStatus: d["promotion_status"],
 	}
 
 	created, err := h.supabase.CreateProduct(ctx, in, userID)
@@ -306,6 +317,15 @@ func (h *AdminHandler) finishProductImage(c tb.Context, ctx context.Context, use
 
 func (h *AdminHandler) sendProductCreated(c tb.Context, created *services.MedicineListItem, orgShort string) error {
 	productShort := services.ShortID(created.ID)
+	if h.importer != nil {
+		if profile, err := h.supabase.FindImporterForChat(context.Background(), c.Sender().ID); err == nil &&
+			profile != nil && profile.ID == created.CompanyID {
+			if err := c.Send("✅ Submitted for review: *"+escapeMD(created.Name)+"*", tb.ModeMarkdown); err != nil {
+				return err
+			}
+			return h.importer.showProduct(c, profile, productShort)
+		}
+	}
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
 		tb.Btn{Text: "➕ Add another", Data: "orgpc:" + orgShort},

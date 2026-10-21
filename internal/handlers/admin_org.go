@@ -332,9 +332,14 @@ func (h *AdminHandler) showOrgProfile(c tb.Context, comp *services.Company) erro
 		tb.Btn{Text: "✏️ Edit", Data: "orge:" + short + ":menu"},
 		tb.Btn{Text: "📄 Licence", Data: "org:" + short + ":lic"},
 	)
-	inlineRow(markup,
-		tb.Btn{Text: "📦 Products", Data: "orgp:" + short},
-	)
+	if p.OrgType == services.OrgTypeImport {
+		inlineRow(markup,
+			tb.Btn{Text: "📦 Products", Data: "orgp:" + short},
+			tb.Btn{Text: "🔗 Invite", Data: "orgi:" + short},
+		)
+	} else {
+		inlineRow(markup, tb.Btn{Text: "📦 Products", Data: "orgp:" + short})
+	}
 	if p.Status == services.CompanySuspended {
 		inlineRow(markup, tb.Btn{Text: "✅ Activate", Data: "org:" + short + ":active"})
 	} else {

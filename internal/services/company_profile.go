@@ -34,6 +34,7 @@ type CompanyProfile struct {
 	LogoMediaID      *string
 	Notes            string
 	ProfileComplete  bool
+	PromotionsPaused bool
 	ProductCount     int
 	ContactCount     int
 	CampaignCount    int
@@ -55,7 +56,7 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 		       COALESCE(co.license_number,''), COALESCE(co.license_type,''),
 		       co.license_issued_at, co.license_expires_at,
 		       co.license_media_id::text, co.logo_media_id::text, COALESCE(co.notes,''),
-		       COALESCE(co.profile_complete, false),
+		       COALESCE(co.profile_complete, false), COALESCE(co.promotions_paused, false),
 		       (SELECT count(*) FROM medicines m  WHERE m.company_id = co.id),
 		       (SELECT count(*) FROM buyers   b  WHERE b.company_id = co.id AND b.opt_in),
 		       (SELECT count(*) FROM campaigns ca WHERE ca.company_id = co.id)
@@ -65,7 +66,7 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 		&p.Status, &p.OrgType, &p.TINNumber,
 		&p.Location, &p.Address, &p.Phone, &p.Email, &p.Website, &p.Description,
 		&p.LicenseNumber, &p.LicenseType, &p.LicenseIssuedAt, &p.LicenseExpiresAt,
-		&p.LicenseMediaID, &p.LogoMediaID, &p.Notes, &p.ProfileComplete,
+		&p.LicenseMediaID, &p.LogoMediaID, &p.Notes, &p.ProfileComplete, &p.PromotionsPaused,
 		&p.ProductCount, &p.ContactCount, &p.CampaignCount)
 	if errors.Is(err, errNoRowsSentinel) {
 		return nil, ErrNotFound
