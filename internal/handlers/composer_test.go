@@ -25,7 +25,7 @@ func TestPromoToggleCSV(t *testing.T) {
 
 func TestPromoCallbacksFitTelegram(t *testing.T) {
 	for _, data := range []string{
-		"promo:start", "promo:cancel", "promo:pdone", "promo:back",
+		"promo:start", "promo:cancel", "promo:pdone", "promo:back", "promo:aback",
 		"promo:imp:" + strings.Repeat("x", 12),
 		"promo:t:99", "promo:ar:company_name", "promo:av:39",
 		"promo:ch:telegram", "promo:ch:channel", "promo:send",

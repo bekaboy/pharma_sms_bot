@@ -102,6 +102,19 @@ func (h *AdminHandler) handlePromoCallback(c tb.Context, data string) error {
 		}
 		return h.renderPromoProducts(c, session)
 
+	case data == "promo:aback":
+		session["audience"] = ""
+		session["aud_value"] = ""
+		delete(session, "aud_options")
+		session["step"] = "audience"
+		if err := h.savePromo(ctx, userID, session); err != nil {
+			return err
+		}
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.renderPromoAudience(c)
+
 	case data == "promo:pdone":
 		if len(splitCSV(session["selected"])) == 0 {
 			return c.Respond(&tb.CallbackResponse{Text: "Pick at least one product", ShowAlert: true})
@@ -294,7 +307,7 @@ func (h *AdminHandler) renderPromoOptions(c tb.Context, kind string, values []st
 		inlineRow(markup, tb.Btn{Text: truncateLabel(v), Data: fmt.Sprintf("promo:av:%d", i)})
 	}
 	inlineRow(markup,
-		tb.Btn{Text: "↩ Back", Data: "promo:ar:all"},
+		tb.Btn{Text: "↩ Back", Data: "promo:aback"},
 		tb.Btn{Text: "❌ Cancel", Data: "promo:cancel"},
 	)
 	return c.Send("👥 *Audience — "+escapeMD(kind)+"*\n\nChoose one:", markup, tb.ModeMarkdown)
