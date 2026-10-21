@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/services"
@@ -209,6 +210,7 @@ func (h *BuyerHandler) setSMSConsent(c tb.Context, optIn bool) error {
 	if _, err := h.supabase.SetBuyerOptIn(context.Background(), buyer.CompanyID, buyer.Phone, optIn); err != nil {
 		return c.Send("Could not update your settings. Please try again.")
 	}
+	log.Printf("opt-in: %s set to %t", buyer.Phone, optIn)
 	buyer.OptIn = optIn
 	return h.renderSettingsAfterChange(c, buyer, optIn, false)
 }

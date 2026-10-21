@@ -208,7 +208,12 @@ func (h *AdminHandler) SendDigest(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	return h.supabase.RecordDigest(ctx, d)
+	if err := h.supabase.RecordDigest(ctx, d); err != nil {
+		return err
+	}
+	log.Printf("digest: sent (pending=%d stale=%d unlinked=%d leads=%d optouts=%d)",
+		d.PendingApprovals, d.StaleImporterCount, d.UnlinkedWholesalers, d.NewLeads, d.OptOuts)
+	return nil
 }
 
 // StartDigestScheduler runs the in-process daily digest. Free Render has no

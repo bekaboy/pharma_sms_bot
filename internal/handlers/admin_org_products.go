@@ -537,6 +537,14 @@ func (h *AdminHandler) handleOrgProductsCallback(c tb.Context, data string) erro
 			return err
 		}
 		return h.requestAllPromotions(c, comp)
+	case action == "nudge":
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		if err := h.sendImporterNudge(ctx, comp.ID, c.Sender().ID, true); err != nil {
+			return c.Send("Could not nudge: " + err.Error())
+		}
+		return c.Send(fmt.Sprintf("🔔 Nudge sent to *%s*.", escapeMD(comp.Name)), tb.ModeMarkdown)
 	case action == "list":
 		offset := 0
 		if len(parts) > 3 {

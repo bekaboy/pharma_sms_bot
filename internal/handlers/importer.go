@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/services"
@@ -106,6 +107,10 @@ func (h *ImporterHandler) HandleCallback(c tb.Context, data string) error {
 		return h.setPaused(c, profile, true)
 	case data == "own:resume":
 		return h.setPaused(c, profile, false)
+	case data == "own:nudge:no":
+		return h.handleNudgeReply(c, profile, false)
+	case data == "own:nudge:yes":
+		return h.handleNudgeReply(c, profile, true)
 	case data == "own:needs":
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
@@ -397,6 +402,7 @@ func (h *ImporterHandler) decide(c tb.Context, profile *services.CompanyProfile,
 	if approve {
 		verb = "approved"
 	}
+	log.Printf("promotion: %s %s by importer %s", services.ShortID(product.ID), verb, services.ShortID(profile.ID))
 	h.admin.notifyAdminPromotion(fmt.Sprintf("📣 *%s* %s *%s* for promotion.",
 		escapeMD(profile.Name), verb, escapeMD(product.Name)), services.ShortID(product.ID))
 	if err := c.Respond(&tb.CallbackResponse{Text: label}); err != nil {

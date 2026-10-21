@@ -336,6 +336,7 @@ func (h *AdminHandler) showOrgProfile(c tb.Context, comp *services.Company) erro
 		inlineRow(markup,
 			tb.Btn{Text: "📦 Products", Data: "orgp:" + short},
 			tb.Btn{Text: "🔗 Invite", Data: "orgi:" + short},
+			tb.Btn{Text: "🔔 Nudge", Data: "orgp:" + short + ":nudge"},
 		)
 	} else {
 		inlineRow(markup, tb.Btn{Text: "📦 Products", Data: "orgp:" + short})

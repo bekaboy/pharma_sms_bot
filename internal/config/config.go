@@ -60,6 +60,9 @@ type Config struct {
 	// default so an unconfigured deployment never messages the operator.
 	AdminDigestEnabled bool   `mapstructure:"ADMIN_DIGEST_ENABLED"`
 	AdminIDs           string `mapstructure:"ADMIN_TELEGRAM_IDS"`
+	// ImporterNudgeDays is how stale an importer's catalogue may get before a
+	// nudge is sent. The default is 30; an explicit 0 disables nudges.
+	ImporterNudgeDays int `mapstructure:"IMPORTER_NUDGE_DAYS"`
 	// EventsQueueUserID is the httpSMS api user the bot authenticates as.
 	EventsQueueUserID string `mapstructure:"EVENTS_QUEUE_USER_ID"`
 	R2AccountID       string `mapstructure:"R2_ACCOUNT_ID"`
@@ -120,6 +123,8 @@ func Load() (*Config, error) {
 		"TELEGRAM_CHANNEL_ID",
 		"CHANNEL_POSTING_ENABLED",
 		"SENDER_ORG_ID",
+		"ADMIN_DIGEST_ENABLED",
+		"IMPORTER_NUDGE_DAYS",
 		"PORT_BOT",
 		"PORT_WEB",
 		"HOST_BOT",
@@ -155,6 +160,8 @@ func Load() (*Config, error) {
 	v.SetDefault("TELEGRAM_CHANNEL_ID", 0)
 	v.SetDefault("CHANNEL_POSTING_ENABLED", false)
 	v.SetDefault("SENDER_ORG_ID", "")
+	v.SetDefault("ADMIN_DIGEST_ENABLED", false)
+	v.SetDefault("IMPORTER_NUDGE_DAYS", 30)
 
 	if err := v.ReadInConfig(); err != nil {
 		// A missing or unreadable .env is not fatal on its own: AutomaticEnv
@@ -184,6 +191,15 @@ func Load() (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// ImporterNudgeInterval is the stale-catalogue threshold. Zero disables the
+// ticker; the default is 30 days.
+func (c *Config) ImporterNudgeInterval() time.Duration {
+	if c.ImporterNudgeDays <= 0 {
+		return 0
+	}
+	return time.Duration(c.ImporterNudgeDays) * 24 * time.Hour
 }
 
 // InviteCooldown is how long before the same contact may be invited to

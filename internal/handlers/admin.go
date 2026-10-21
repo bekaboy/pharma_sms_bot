@@ -115,6 +115,7 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/channel", g(h.handleChannelCommand))
 	h.bot.Handle("/promo", g(h.handlePromoCommand))
 	h.bot.Handle("/report", g(h.handleReportCommand))
+	h.bot.Handle("/importer", g(h.handleImporterCommand))
 	h.bot.Handle("/leads", g(h.handleLeads))
 	h.bot.Handle("/digest", g(h.handleDigestCommand))
 }

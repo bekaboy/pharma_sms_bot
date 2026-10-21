@@ -43,6 +43,10 @@ const helpText = `📖 *Commands*
 ` + "`/broadcast`" + ` — dispatch the campaign you just staged
 ` + "`/campaigns`" + ` — recent results
 ` + "`/campaign <id>`" + ` — one campaign's delivery detail
+` + "`/promo`" + ` — cross-importer promotion composer (buttons only)
+` + "`/report`" + ` — campaign delivery and engagement, or ` + "`/report <id>`" + `
+` + "`/leads`" + ` — recent quotes, callbacks and replies
+` + "`/importer`" + ` — suppliers, their link and catalogue freshness
 ` + "`/channel`" + ` — post approved importer products to the channel
 
 *Sending rules*
@@ -54,6 +58,7 @@ const helpText = `📖 *Commands*
 *People and system*
 ` + "`/staff`" + ` — admins
 ` + "`/stats`" + ` — totals across the system
+` + "`/digest`" + ` — send today's operator summary now
 
 *What the sender guarantees*
 • One dispatch per campaign: a second run is refused, never duplicated

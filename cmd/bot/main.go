@@ -336,6 +336,7 @@ func main() {
 	go dispatcher.Start(workerCtx)
 	// The daily digest runs inside the process because free Render has no cron.
 	go adminHandler.StartDigestScheduler(workerCtx)
+	go adminHandler.StartNudgeScheduler(workerCtx)
 
 	// The inbound webhook listener. Replies had nowhere to arrive before, so a
 	// contact answering "what is the price?" produced no record and a contact

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 )
 
 // ChannelTarget is the destination of a channel post.
@@ -130,6 +131,8 @@ func (p *ChannelPoster) Post(ctx context.Context, target ChannelTarget, medicine
 	if err != nil {
 		return 0, "", err
 	}
+	log.Printf("channel post: %d product(s) to chat %d (message %d)",
+		len(medicineIDs), target.ChatID, messageID)
 	postID, err := p.supabase.SaveChannelPost(ctx, target.CompanyID, target.ChatID, target.Title,
 		medicineIDs, body, messageID, postedBy)
 	if err != nil {

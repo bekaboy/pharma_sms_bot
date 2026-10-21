@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -73,6 +74,7 @@ func (h *AdminHandler) showOrgInvite(c tb.Context, comp *services.Company) error
 	if link == "" {
 		return c.Send("❌ TELEGRAM_BOT_USERNAME is not set, so a deep link cannot be built.")
 	}
+	log.Printf("invite: created for %s (expires %s)", services.ShortID(comp.ID), expires.UTC().Format(time.RFC3339))
 
 	text := fmt.Sprintf("🔗 *Invite %s to Telegram*\n\n`%s`\n\n"+
 		"Single use · expires %s.\nForward it to the importer, or send it by SMS.",
@@ -125,6 +127,7 @@ func (h *AdminHandler) sendOrgInviteSMS(c tb.Context, comp *services.Company) er
 	if _, err := h.httpsms.SendSMS(ctx, phone, body, requestID); err != nil {
 		return c.Send(fmt.Sprintf("❌ SMS to %s failed: %v", phone, err))
 	}
+	log.Printf("invite: SMS sent for %s to %s", services.ShortID(comp.ID), phone)
 
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup, tb.Btn{Text: "↩ Back", Data: "org:" + services.ShortID(comp.ID) + ":view"})
