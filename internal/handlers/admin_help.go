@@ -47,7 +47,7 @@ const helpText = `📖 *Commands*
 ` + "`/report`" + ` — campaign delivery and engagement, or ` + "`/report <id>`" + `
 ` + "`/leads`" + ` — recent quotes, callbacks and replies
 ` + "`/importer`" + ` — suppliers, their link and catalogue freshness
-` + "`/channel`" + ` — post approved importer products to the channel
+` + "`/channel`" + ` — manage channels/groups and publish approved products
 
 *Sending rules*
 ` + "`/hours`" + ` — sending window and weekly cap per organisation

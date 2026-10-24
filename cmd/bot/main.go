@@ -35,6 +35,8 @@ func updateKind(u tb.Update) string {
 		return "callback_query"
 	case u.InlineResult != nil:
 		return "inline_result"
+	case u.MyChatMember != nil:
+		return "my_chat_member"
 	default:
 		return "other"
 	}
@@ -125,7 +127,12 @@ func main() {
 		Poller: &tb.Webhook{
 			Listen:      listenAddr,
 			SecretToken: cfg.TelegramWebhookSecret,
-			Endpoint:    &tb.WebhookEndpoint{PublicURL: webhookURL},
+			// Telegram omits my_chat_member unless it is requested explicitly.
+			// Without it the bot never learns that an admin added it to a chat.
+			// Keep this to the updates the bot actually handles: a newer Bot API
+			// name in telebot's full list could otherwise be rejected here.
+			AllowedUpdates: []string{"message", "edited_message", "callback_query", "my_chat_member"},
+			Endpoint:       &tb.WebhookEndpoint{PublicURL: webhookURL},
 		},
 	})
 	if err != nil {
@@ -203,11 +210,11 @@ func main() {
 	// like a silent composer failure at the moment the operator tries to post.
 	if cfg.ChannelPostingEnabled {
 		if cfg.TelegramChannelID == 0 {
-			log.Printf("WARNING: CHANNEL_POSTING_ENABLED is set but TELEGRAM_CHANNEL_ID is empty")
+			log.Printf("channel posting enabled: chats register through my_chat_member; TELEGRAM_CHANNEL_ID is not set")
 		} else if title, err := telegramSender.ChannelTitle(context.Background(), cfg.TelegramChannelID); err != nil {
-			log.Printf("WARNING: channel %d is not reachable: %v", cfg.TelegramChannelID, err)
+			log.Printf("WARNING: legacy channel %d is not reachable: %v", cfg.TelegramChannelID, err)
 		} else {
-			log.Printf("channel posting enabled: %s (%d)", title, cfg.TelegramChannelID)
+			log.Printf("channel posting enabled: legacy channel %s (%d)", title, cfg.TelegramChannelID)
 		}
 	}
 

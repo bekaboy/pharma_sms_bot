@@ -339,6 +339,11 @@ func (h *AdminHandler) renderPromoChannel(c tb.Context, session map[string]strin
 		inlineRow(markup, tb.Btn{Text: "📣 Post to channel", Data: "promo:ch:channel"})
 	}
 	inlineRow(markup, tb.Btn{Text: "❌ Cancel", Data: "promo:cancel"})
+	if len(buyers) == 0 {
+		return c.Send("📡 *Channel*\n\nNo contacts match that audience. "+
+			"You can still post to the public channel without messaging anyone.",
+			markup, tb.ModeMarkdown)
+	}
 	return c.Send(fmt.Sprintf("📡 *Channel*\n\n%d contacts match. How should they be reached?",
 		len(buyers)), markup, tb.ModeMarkdown)
 }
@@ -346,7 +351,10 @@ func (h *AdminHandler) renderPromoChannel(c tb.Context, session map[string]strin
 func (h *AdminHandler) renderPromoPreview(c tb.Context, session map[string]string) error {
 	ctx := context.Background()
 	senderID, buyers, err := h.promoBuyers(ctx, session)
-	if err != nil || len(buyers) == 0 {
+	if err != nil {
+		return c.Send("Could not count that audience.", promoCancelButton())
+	}
+	if session["channel"] != "channel" && len(buyers) == 0 {
 		return c.Send("No contacts match that audience.", promoCancelButton())
 	}
 	company, err := h.supabase.LoadCompanyProfile(ctx, senderID)
@@ -366,13 +374,17 @@ func (h *AdminHandler) renderPromoPreview(c tb.Context, session map[string]strin
 	if err != nil {
 		return c.Send("Could not prepare the promotion template.")
 	}
+	phone := ""
+	if len(buyers) > 0 {
+		phone = buyers[0].Phone
+	}
 	body, err := services.RenderTemplateContentForCompany(tmpl.Name, tmpl.Content,
-		company.Name, buyers[0].Phone, products)
+		company.Name, phone, products)
 	if err != nil {
 		return c.Send("Could not render the preview: " + err.Error())
 	}
-	if len(body) > 2800 {
-		body = body[:2800] + "…"
+	if runes := []rune(body); len(runes) > 2800 {
+		body = string(runes[:2800]) + "…"
 	}
 
 	markup := &tb.ReplyMarkup{}
@@ -512,6 +524,9 @@ func (h *AdminHandler) sendPromo(c tb.Context, session map[string]string) error 
 // postPromoToChannel publishes once instead of staging per-contact messages.
 func (h *AdminHandler) postPromoToChannel(c tb.Context, session map[string]string, senderID string,
 	tmpl *services.Template, ids []string) error {
+	if !h.cfg.ChannelPostingEnabled {
+		return c.Send("📣 Channel posting is off.")
+	}
 	ctx := context.Background()
 	company, err := h.supabase.LoadCompanyProfile(ctx, senderID)
 	if err != nil {
@@ -526,16 +541,46 @@ func (h *AdminHandler) postPromoToChannel(c tb.Context, session map[string]strin
 	if err != nil {
 		return c.Send("Could not render the post: " + err.Error())
 	}
-	target, err := h.supabase.ResolveChannel(ctx, senderID, h.cfg.TelegramChannelID)
+	targets, err := h.channelTargets(ctx, senderID)
 	if err != nil {
-		return c.Send("❌ No channel is configured. Add the bot as an administrator, then set TELEGRAM_CHANNEL_ID.")
+		return c.Send("❌ No channel is configured. Add the bot to a channel as an administrator.")
+	}
+	if len(targets) == 0 {
+		return c.Send("📣 No active channel targets. Resume one in /channel first.")
+	}
+	batchID, err := services.NewChannelBatchID()
+	if err != nil {
+		return c.Send("Could not create a post batch: " + err.Error())
 	}
 	poster := services.NewChannelPoster(h.supabase, h.telegram)
-	if _, _, err := poster.Post(ctx, *target, ids, body, c.Sender().ID); err != nil {
-		return c.Send("❌ Channel post failed: " + err.Error())
+	card := services.ChannelCard{Text: body, Caption: body}
+	var posted, failed, records []string
+	for _, target := range targets {
+		messageID, _, err := poster.PostCard(ctx, target, ids, card, batchID, c.Sender().ID)
+		if err != nil {
+			if messageID != 0 {
+				posted = append(posted, fmt.Sprintf("%s (message %d)", channelTargetTitle(target), messageID))
+				records = append(records, fmt.Sprintf("%s: posted but not recorded: %v", channelTargetTitle(target), err))
+			} else {
+				failed = append(failed, fmt.Sprintf("%s: %v", channelTargetTitle(target), err))
+			}
+			continue
+		}
+		posted = append(posted, fmt.Sprintf("%s (message %d)", channelTargetTitle(target), messageID))
 	}
 	_ = h.fsm.ClearState(ctx, c.Sender().ID)
-	return c.Send("✅ Posted to the channel.", promoDoneButton())
+	if len(posted) == 0 {
+		return c.Send("❌ Channel post failed.\n\n"+strings.Join(failed, "\n"), promoDoneButton())
+	}
+	msg := fmt.Sprintf("✅ Posted to %d of %d destination(s).\n\n%s",
+		len(posted), len(targets), strings.Join(posted, "\n"))
+	if len(failed) > 0 {
+		msg += "\n\nFailed:\n" + strings.Join(failed, "\n")
+	}
+	if len(records) > 0 {
+		msg += "\n\n" + strings.Join(records, "\n")
+	}
+	return c.Send(msg, promoDoneButton())
 }
 
 func promoDoneButton() *tb.ReplyMarkup {

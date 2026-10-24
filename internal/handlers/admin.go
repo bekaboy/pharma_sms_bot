@@ -113,6 +113,9 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/staff/remove", g(h.handleStaffRemove))
 	h.bot.Handle("/staff/role", g(h.handleStaffRole))
 	h.bot.Handle("/channel", g(h.handleChannelCommand))
+	// Registration is not a command: the bot must see the update when an admin
+	// adds it to a channel/group, and the handler itself checks the sender.
+	h.bot.Handle(tb.OnMyChatMember, h.handleMyChatMember)
 	h.bot.Handle("/promo", g(h.handlePromoCommand))
 	h.bot.Handle("/report", g(h.handleReportCommand))
 	h.bot.Handle("/importer", g(h.handleImporterCommand))

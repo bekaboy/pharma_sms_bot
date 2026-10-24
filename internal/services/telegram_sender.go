@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"log"
+	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tb "gopkg.in/telebot.v4"
 )
@@ -209,23 +212,7 @@ const telegramCallbackLimit = 64
 const telegramCaptionLimit = 1024
 
 func truncateCaption(caption string) string {
-	caption = strings.TrimSpace(caption)
-	if len(caption) <= telegramCaptionLimit {
-		return caption
-	}
-	// Cut on a rune boundary: a caption ending mid-character renders as a
-	// replacement glyph, which reads as a bug to the recipient.
-	runes := []rune(caption)
-	cut := runes[:telegramCaptionLimit]
-	for len(cut) > 0 && !isValidUTF8Prefix(cut) {
-		cut = cut[:len(cut)-1]
-	}
-	return strings.TrimSpace(string(cut)) + "…"
-}
-
-func isValidUTF8Prefix(runes []rune) bool {
-	s := string(runes)
-	return len(s) == len([]rune(s)) && !strings.ContainsRune(s, '�')
+	return truncateUTF8(caption, telegramCaptionLimit)
 }
 
 // TelegramContact is a recipient for a Telegram campaign.
@@ -356,19 +343,94 @@ func (s *TelegramSender) ChannelTitle(ctx context.Context, chatID int64) (string
 	return chat.Title, nil
 }
 
-// SendChannelPost publishes one message to a channel and returns its id. It
-// deliberately bypasses the DM pacer: a channel post is one message, not a
+// SendChannelPost publishes one plain message to a channel and returns its id.
+// It deliberately bypasses the DM pacer: a channel post is one message, not a
 // broadcast, and spending the day's DM budget on it would be wrong.
 func (s *TelegramSender) SendChannelPost(ctx context.Context, chatID int64, body string) (int, error) {
+	return s.SendChannelCard(ctx, chatID, ChannelCard{Text: body, Caption: body}, 0)
+}
+
+// SendChannelCard publishes a rich channel post. A photo is attempted first;
+// if Telegram cannot fetch it (or rejects the caption), the same content is
+// sent as text so a broken image URL never suppresses the post. The thread id
+// targets a forum topic; zero means the chat's general topic.
+func (s *TelegramSender) SendChannelCard(ctx context.Context, chatID int64, card ChannelCard, threadID int64) (int, error) {
 	if chatID == 0 {
 		return 0, fmt.Errorf("no channel id")
 	}
 	if s.bot == nil {
 		return 0, fmt.Errorf("telegram is not available")
 	}
-	msg, err := s.bot.Send(tb.ChatID(chatID), body, tb.ModeMarkdown)
+
+	text := strings.TrimSpace(card.Text)
+	caption := strings.TrimSpace(card.Caption)
+	if text == "" {
+		text = caption
+	}
+	if text == "" {
+		return 0, fmt.Errorf("empty channel post")
+	}
+	markup := channelURLMarkup(card.Buttons)
+	opts := &tb.SendOptions{ThreadID: int(threadID)}
+
+	if photoURL := strings.TrimSpace(card.PhotoURL); photoURL != "" && caption != "" {
+		photo := &tb.Photo{File: tb.FromURL(photoURL), Caption: truncateCaption(caption)}
+		msg, err := s.bot.Send(tb.ChatID(chatID), photo, markup, tb.ModeMarkdown, opts)
+		if err == nil {
+			return msg.ID, nil
+		}
+		log.Printf("channel photo for %d failed, falling back to text: %v", chatID, err)
+	}
+
+	msg, err := s.bot.Send(tb.ChatID(chatID), truncateChannelText(text), markup, tb.ModeMarkdown, opts)
 	if err != nil {
 		return 0, err
 	}
 	return msg.ID, nil
+}
+
+const telegramChannelTextLimit = 4096
+
+func truncateChannelText(text string) string {
+	return truncateUTF8(text, telegramChannelTextLimit)
+}
+
+// truncateUTF8 cuts text to a byte budget without splitting a rune. Telegram's
+// caption limit is enforced in bytes by the API client, and a cut mid-character
+// would render as a replacement glyph.
+func truncateUTF8(text string, limit int) string {
+	text = strings.TrimSpace(text)
+	if len(text) <= limit {
+		return text
+	}
+	cut := []byte(text)[:limit]
+	for len(cut) > 0 && !utf8.Valid(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return strings.TrimSpace(string(cut)) + "…"
+}
+
+// channelURLMarkup builds link buttons for a channel card. Callback buttons are
+// deliberately not used: channel viewers are not in a private bot chat, and a
+// callback press has no conversation to update.
+func channelURLMarkup(buttons []ChannelURLButton) *tb.ReplyMarkup {
+	markup := &tb.ReplyMarkup{}
+	added := false
+	for _, b := range buttons {
+		text := strings.TrimSpace(b.Text)
+		link := strings.TrimSpace(b.URL)
+		if text == "" || link == "" {
+			continue
+		}
+		u, err := url.Parse(link)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "tg") {
+			continue
+		}
+		markup.Inline(markup.Row(tb.Btn{Text: text, URL: link}))
+		added = true
+	}
+	if !added {
+		return nil
+	}
+	return markup
 }
