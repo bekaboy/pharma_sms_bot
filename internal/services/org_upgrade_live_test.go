@@ -200,6 +200,14 @@ func TestCompanyFiltersForSetupAndLicence(t *testing.T) {
 			t.Fatalf("organisation with a licence was listed as missing: %+v", item)
 		}
 	}
+
+	withLicence, err := c.FindCompanies(ctx, CompanyQuery{Search: prefix, HasLicense: true, IncludeSuspended: true, Limit: 10})
+	if err != nil {
+		t.Fatalf("has-licence filter: %v", err)
+	}
+	if withLicence.Total != 1 || len(withLicence.Items) != 1 || withLicence.Items[0].ID != ids[prefix+" complete"] {
+		t.Fatalf("has-licence filter = %+v, want only the licensed organisation", withLicence.Items)
+	}
 }
 
 // CreateProduct must persist the equipment, packaging and bulk columns, and
@@ -263,6 +271,14 @@ func TestEquipmentProductRoundTrips(t *testing.T) {
 		t.Errorf("origin or bulk price did not round-trip: %+v", loaded)
 	}
 
+	byEquipment, err := c.FindProducts(ctx, ProductQuery{Search: "Digital thermometer " + suffix, Limit: 10})
+	if err != nil {
+		t.Fatalf("search by equipment name: %v", err)
+	}
+	if byEquipment.Total != 1 || len(byEquipment.Items) != 1 || byEquipment.Items[0].ID != created.ID {
+		t.Errorf("equipment search = %+v, want only the created product", byEquipment.Items)
+	}
+
 	if _, err := c.UpdateProduct(ctx, companyID, created.ID, 0, map[string]string{
 		"units_per_box":    "10",
 		"boxes_per_carton": "5",
@@ -280,5 +296,17 @@ func TestEquipmentProductRoundTrips(t *testing.T) {
 	}
 	if updated.ProductType != ProductTypeMedicine {
 		t.Errorf("product_type update did not persist: %q", updated.ProductType)
+	}
+
+	general, err := c.CreateProduct(ctx, NewProduct{
+		CompanyID:   companyID,
+		ProductType: ProductTypeGeneral,
+		Brand:       "General item " + suffix,
+	}, 0)
+	if err != nil {
+		t.Fatalf("create general product: %v", err)
+	}
+	if general.ProductType != ProductTypeGeneral {
+		t.Errorf("general product_type = %q, want %q", general.ProductType, ProductTypeGeneral)
 	}
 }

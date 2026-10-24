@@ -136,6 +136,10 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleDosageFormCallback}, true
 	case strings.HasPrefix(data, "prodskip:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductSkipCallback}, true
+	case strings.HasPrefix(data, "prodcancel:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductCancelCallback}, true
+	case strings.HasPrefix(data, "ps:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductSearchPageCallback}, true
 	case strings.HasPrefix(data, "prodjump:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductJumpCallback}, true
 	case strings.HasPrefix(data, "prodimg:"):

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/fsm"
+	"github.com/httpsms/telegram-bot/internal/services"
 	tb "gopkg.in/telebot.v4"
 )
 
@@ -22,6 +23,26 @@ func (h *AdminHandler) HandleProductSearchText(c tb.Context, text string) error 
 		return c.Send("Send a product name, brand, generic name, manufacturer or equipment name.",
 			adminPromptKeyboard(""), tb.ModeMarkdown)
 	}
-	h.fsm.ClearState(context.Background(), c.Sender().ID)
-	return h.searchProducts(c, text)
+	if err := h.fsm.SetState(context.Background(), c.Sender().ID, fsm.StateProductSearch,
+		map[string]string{"search": text}, 0); err != nil {
+		return c.Send("❌ Could not save the search.")
+	}
+	return h.searchProductsPage(c, text, 0)
+}
+
+func (h *AdminHandler) handleProductSearchPageCallback(c tb.Context, data string) error {
+	ctx := context.Background()
+	state, err := h.fsm.GetState(ctx, c.Sender().ID)
+	if err != nil || state == nil || state.State != fsm.StateProductSearch ||
+		strings.TrimSpace(state.Data["search"]) == "" {
+		if err := c.Respond(&tb.CallbackResponse{Text: "That search expired. Start again."}); err != nil {
+			return err
+		}
+		return h.startProductSearch(c)
+	}
+	offset := services.ParseIntDefault(strings.TrimPrefix(data, "ps:"), 0)
+	if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+		return err
+	}
+	return h.searchProductsPage(c, state.Data["search"], offset)
 }

@@ -313,13 +313,14 @@ func TestMedicinesParsesEquipmentAndPackaging(t *testing.T) {
 func TestMedicinesHonoursExplicitProductType(t *testing.T) {
 	csv := "product_type,generic_name,equipment_name,price\n" +
 		"equipment,Paracetamol,Thermometer,100\n" +
-		"medicine,Paracetamol,Thermometer,100\n"
+		"medicine,Paracetamol,Thermometer,100\n" +
+		"general,Paracetamol,Thermometer,100\n"
 
 	res, err := Medicines(csv)
 	if err != nil {
 		t.Fatalf("Medicines: %v", err)
 	}
-	if len(res.Rows) != 2 {
+	if len(res.Rows) != 3 {
 		t.Fatalf("got %d rows (%v)", len(res.Rows), res.Rejected)
 	}
 	if res.Rows[0].ProductType != services.ProductTypeEquipment {
@@ -327,6 +328,9 @@ func TestMedicinesHonoursExplicitProductType(t *testing.T) {
 	}
 	if res.Rows[1].ProductType != services.ProductTypeMedicine {
 		t.Errorf("row 2 type = %q", res.Rows[1].ProductType)
+	}
+	if res.Rows[2].ProductType != services.ProductTypeGeneral {
+		t.Errorf("row 3 type = %q", res.Rows[2].ProductType)
 	}
 }
 

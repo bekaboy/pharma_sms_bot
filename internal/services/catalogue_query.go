@@ -35,8 +35,10 @@ type CompanyQuery struct {
 	// MissingLicense restricts the page to organisations with no licence
 	// document on file. It is the replacement for the old expiry report.
 	MissingLicense bool
-	Offset         int
-	Limit          int
+	// HasLicense restricts the page to organisations with a licence document.
+	HasLicense bool
+	Offset     int
+	Limit      int
 }
 
 // CompanySummary is a Company plus the counts and profile state a list row needs.
@@ -86,8 +88,14 @@ func (c *SupabaseClient) FindCompanies(ctx context.Context, q CompanyQuery) (Pag
 	if q.ProfileIncomplete {
 		where = append(where, "NOT COALESCE(c.profile_complete, false)")
 	}
+	if q.HasLicense && q.MissingLicense {
+		return Page[CompanySummary]{}, errors.New("has-license and missing-license filters are mutually exclusive")
+	}
 	if q.MissingLicense {
 		where = append(where, "NOT EXISTS (SELECT 1 FROM media m WHERE m.company_id = c.id AND m.kind IN ('license','certificate'))")
+	}
+	if q.HasLicense {
+		where = append(where, "EXISTS (SELECT 1 FROM media m WHERE m.company_id = c.id AND m.kind IN ('license','certificate'))")
 	}
 
 	clause := strings.Join(where, " AND ")

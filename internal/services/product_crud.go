@@ -68,21 +68,25 @@ func NormalizeProductName(name string) string {
 }
 
 // Product kinds. Equipment is not a medicine but is sold from the same
-// catalogue, so both share one table and one editor.
+// catalogue, so both share one table and one editor. General is the explicit
+// "no type" value: skipping the type question must not silently record medicine.
 const (
 	ProductTypeMedicine  = "medicine"
 	ProductTypeEquipment = "equipment"
+	ProductTypeGeneral   = "general"
 )
 
-// ProductTypeOptions lists the kinds offered by the product builder.
+// ProductTypeOptions lists the kinds offered by the product builder. General is
+// reached through Skip rather than offered as a fourth button.
 func ProductTypeOptions() []string {
 	return []string{ProductTypeMedicine, ProductTypeEquipment}
 }
 
-// ValidProductType reports whether v is an offered product kind.
+// ValidProductType reports whether v is a supported product kind. The empty
+// value remains valid for rows and callers created before the general type.
 func ValidProductType(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "", ProductTypeMedicine, ProductTypeEquipment:
+	case "", ProductTypeMedicine, ProductTypeEquipment, ProductTypeGeneral:
 		return true
 	}
 	return false
@@ -90,8 +94,11 @@ func ValidProductType(v string) bool {
 
 // ProductTypeLabel renders a product kind for a screen.
 func ProductTypeLabel(v string) string {
-	if strings.EqualFold(strings.TrimSpace(v), ProductTypeEquipment) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case ProductTypeEquipment:
 		return "Equipment"
+	case ProductTypeGeneral:
+		return "General / no type"
 	}
 	return "Medicine"
 }
@@ -212,10 +219,10 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 		case "product_type":
 			v := strings.ToLower(raw)
 			if v == "" {
-				v = ProductTypeMedicine
+				v = ProductTypeGeneral
 			}
 			if !ValidProductType(v) {
-				return 0, fmt.Errorf("product_type must be medicine or equipment, got %q", raw)
+				return 0, fmt.Errorf("product_type must be medicine, equipment or general, got %q", raw)
 			}
 			values[key] = v
 
@@ -368,7 +375,7 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 		in.ProductType = ProductTypeMedicine
 	}
 	if !ValidProductType(in.ProductType) {
-		return nil, fmt.Errorf("product_type must be medicine or equipment")
+		return nil, fmt.Errorf("product_type must be medicine, equipment or general")
 	}
 	if in.PromotionStatus == "" {
 		in.PromotionStatus = PromotionDraft

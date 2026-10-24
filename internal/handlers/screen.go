@@ -144,6 +144,7 @@ func ScreenCatalogue() map[string]Screen {
 		"orgsEmpty":         {Text: "🏢 No organisations yet.", Markup: onboardingButtons()},
 		"errorNoRetry":      {Text: "❌ Could not load organisations.", Markup: errorButtons("")},
 		"errorWithRetry":    {Text: "❌ Could not load organisations.", Markup: errorButtons(dashOrgs)},
+		"licenceMenu":       {Text: "📄 Licenses", Markup: licenceMenuMarkup()},
 		"licencesEmpty":     {Text: "✅ Every organisation has a licence document.", Markup: nextStepHint("➕ New organisation", dashNewOrg)},
 		"templateChooser":   {Text: "📊 Templates", Markup: templateChooserMarkup()},
 		"importHelp":        {Text: "📥 Import", Markup: importHelpMarkup()},

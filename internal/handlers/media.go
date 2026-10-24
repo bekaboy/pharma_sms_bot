@@ -191,12 +191,12 @@ func (h *CompanyHandler) attachLicence(c tb.Context, ctx context.Context, compan
 		return c.Send("❌ " + err.Error())
 	}
 
-	// When the upload answers the licence question of the setup wizard, the
-	// wizard is finished here rather than left waiting for a "done" that the
-	// attachment already implied.
-	if h.admin != nil && h.admin.awaitingLicenceUpload(ctx, c.Sender().ID, company.ID) {
-		return h.admin.finishCompanySetup(c, ctx, c.Sender().ID, company.ID,
-			services.ShortID(company.ID), "Licence attached.")
+	if h.admin != nil {
+		if h.admin.atLicenceStep(ctx, c.Sender().ID, company.ID) {
+			return h.admin.finishCompanySetup(c, ctx, c.Sender().ID, company.ID,
+				services.ShortID(company.ID), "Licence attached.")
+		}
+		h.admin.clearLicenceUploadState(ctx, c.Sender().ID)
 	}
 
 	msg := fmt.Sprintf("📄 *Licence stored* for *%s*\n\nFile: %s (%s)",
@@ -206,11 +206,14 @@ func (h *CompanyHandler) attachLicence(c tb.Context, ctx context.Context, compan
 		msg += fmt.Sprintf("\n\n[Open licence](%s)\n_This link expires in %d minutes._",
 			url, int(services.PresignExpiry.Minutes()))
 	}
-	msg += fmt.Sprintf("\n\nTo change the TIN or organisation type, use *Edit* on the organisation card "+
-		"or `/org %s set tin_number <number>`.",
-		services.ShortID(company.ID))
+	msg += "\n\nUse *View licence* to check the permit details."
 
-	return c.Send(msg, tb.ModeMarkdown)
+	markup := &tb.ReplyMarkup{}
+	inlineRow(markup,
+		tb.Btn{Text: "📄 View licence", Data: "org:" + services.ShortID(company.ID) + ":lic"},
+		homeButton(),
+	)
+	return c.Send(msg, markup, tb.ModeMarkdown)
 }
 
 func (h *CompanyHandler) attachProductPhoto(c tb.Context, ctx context.Context, company *services.Company, fileName, contentType string, data []byte) error {

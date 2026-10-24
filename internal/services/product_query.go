@@ -70,16 +70,17 @@ func (c *SupabaseClient) FindProducts(ctx context.Context, q ProductQuery) (Page
 		where = append(where, fmt.Sprintf("m.expiry_date IS NOT NULL AND m.expiry_date <= $%d", len(args)))
 	}
 
-	// One trigram-indexed predicate across all four name columns, so an
-	// operator can search by whatever they remember: the brand on the box, the
-	// molecule, the manufacturer, or the catalogue entry.
+	// One trigram-indexed predicate across the name columns, so an operator can
+	// search by whatever they remember: the brand on the box, the molecule, the
+	// manufacturer, the equipment name, or the catalogue entry.
 	if search := strings.TrimSpace(q.Search); search != "" {
 		args = append(args, "%"+escapeLike(search)+"%")
 		p := len(args)
 		where = append(where, fmt.Sprintf(
 			"(m.name ILIKE $%d ESCAPE '\\' OR m.brand ILIKE $%d ESCAPE '\\'"+
-				" OR m.generic_name ILIKE $%d ESCAPE '\\' OR m.manufacturer ILIKE $%d ESCAPE '\\')",
-			p, p, p, p))
+				" OR m.generic_name ILIKE $%d ESCAPE '\\' OR m.manufacturer ILIKE $%d ESCAPE '\\'"+
+				" OR m.equipment_name ILIKE $%d ESCAPE '\\')",
+			p, p, p, p, p))
 	}
 
 	clause := strings.Join(where, " AND ")

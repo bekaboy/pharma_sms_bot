@@ -92,7 +92,7 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 		}
 		return h.startNewOrgWizard(c)
 
-	case "lic":
+	case "lic", "licv", "licm":
 		offset := 0
 		if len(parts) > 2 {
 			offset = services.ParseIntDefault(parts[2], 0)
@@ -103,7 +103,10 @@ func (h *AdminHandler) handleOrgListCallback(c tb.Context, parts []string, ctx c
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return h.renderMissingLicences(c, offset)
+		if action == "licv" {
+			return h.renderLicenceList(c, offset, true)
+		}
+		return h.renderLicenceList(c, offset, false)
 
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown action"})
@@ -163,6 +166,12 @@ func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx
 			return err
 		}
 		return h.sendOrgLicence(c, comp)
+
+	case "licup":
+		if err := c.Respond(&tb.CallbackResponse{Text: "Attach the licence"}); err != nil {
+			return err
+		}
+		return h.startOrgLicenceUpload(c, comp)
 
 	case "active":
 		if err := c.Respond(&tb.CallbackResponse{Text: "Activated"}); err != nil {

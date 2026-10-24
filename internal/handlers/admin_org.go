@@ -390,40 +390,72 @@ func (h *AdminHandler) handleOrgNewCommand(c tb.Context) error {
 	return h.startCompanySetup(c, comp.ID)
 }
 
-// handleLicenses lists organisations with no licence document. Expiry no
-// longer exists, so the useful daily question is who still needs to upload one.
 func (h *AdminHandler) handleLicenses(c tb.Context) error {
-	paging := services.ParsePaging(args(c))
-	return h.renderMissingLicences(c, paging.Offset)
+	return h.renderLicenceMenu(c)
+}
+
+func licenceMenuMarkup() *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	inlineRow(m, tb.Btn{Text: "📄 With document", Data: dashLicenceView})
+	inlineRow(m, tb.Btn{Text: "⚠️ Missing document", Data: dashLicenceMissing})
+	inlineRow(m, backRow()...)
+	return m
+}
+
+func (h *AdminHandler) renderLicenceMenu(c tb.Context) error {
+	return Screen{
+		Text:   "📄 Licenses\n\nReview organisations with a licence document on file, or those still missing one.",
+		Markup: licenceMenuMarkup(),
+	}.Send(c)
 }
 
 func (h *AdminHandler) renderMissingLicences(c tb.Context, offset int) error {
-	ctx := context.Background()
-	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		MissingLicense:   true,
+	return h.renderLicenceList(c, offset, false)
+}
+
+func (h *AdminHandler) renderLicenceList(c tb.Context, offset int, hasLicense bool) error {
+	if offset < 0 {
+		offset = 0
+	}
+
+	query := services.CompanyQuery{
 		IncludeSuspended: true,
 		Offset:           offset,
 		Limit:            services.DefaultPageSize,
-	})
+	}
+	title := "⚠️ *Organisations missing a licence document*"
+	prefix := "orgs:licm:"
+	empty := "✅ *Every organisation has a licence document on file.*"
+	retry := dashLicenceMissing
+	if hasLicense {
+		query.HasLicense = true
+		title = "📄 *Organisations with a licence document*"
+		prefix = "orgs:licv:"
+		empty = "📄 *No organisations have a licence document on file yet.*"
+		retry = dashLicenceView
+	} else {
+		query.MissingLicense = true
+	}
+
+	page, err := h.supabase.FindCompanies(context.Background(), query)
 	if err != nil {
-		return c.Send("❌ Could not load licences.", errorButtons(dashLicences), tb.ModeMarkdown)
+		return c.Send("❌ Could not load licences.", errorButtons(retry), tb.ModeMarkdown)
 	}
 	if page.Empty() {
 		if offset > 0 {
-			return h.renderMissingLicences(c, 0)
+			return h.renderLicenceList(c, 0, hasLicense)
 		}
-		return c.Send("✅ *Every organisation has a licence document on file.*",
-			nextStepHint("🏠 Dashboard", dashHome), tb.ModeMarkdown)
+		return c.Send(empty, nextStepHint("↩ Licenses", dashLicences), tb.ModeMarkdown)
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "📄 *Organisations missing a licence document* — %s\n\nTap one to open its details.", page.Range())
+	fmt.Fprintf(&sb, "%s — %s\n\nTap one to open its licence details.", title, page.Range())
 
 	markup := &tb.ReplyMarkup{}
 	for _, org := range page.Items {
 		inlineRow(markup, tb.Btn{
 			Text: truncateLabel(org.Name),
-			Data: "org:" + services.ShortID(org.ID) + ":view",
+			Data: "org:" + services.ShortID(org.ID) + ":lic",
 		})
 	}
 
@@ -434,15 +466,15 @@ func (h *AdminHandler) renderMissingLicences(c tb.Context, offset int) error {
 	next := offset + services.DefaultPageSize
 	var nav []tb.Btn
 	if page.HasPrev() {
-		nav = append(nav, tb.Btn{Text: "◀ Prev", Data: fmt.Sprintf("orgs:lic:%d", prev)})
+		nav = append(nav, tb.Btn{Text: "◀ Prev", Data: fmt.Sprintf("%s%d", prefix, prev)})
 	}
 	if page.HasNext() {
-		nav = append(nav, tb.Btn{Text: "Next ▶", Data: fmt.Sprintf("orgs:lic:%d", next)})
+		nav = append(nav, tb.Btn{Text: "Next ▶", Data: fmt.Sprintf("%s%d", prefix, next)})
 	}
 	if len(nav) > 0 {
 		inlineRow(markup, nav...)
 	}
-	inlineRow(markup, homeButton())
+	inlineRow(markup, tb.Btn{Text: "↩ Licenses", Data: dashLicences}, homeButton())
 	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 

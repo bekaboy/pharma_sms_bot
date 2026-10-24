@@ -16,20 +16,22 @@ import (
 // the buttons and the commands cannot drift apart.
 
 const (
-	dashNewOrg   = "dash:neworg"
-	dashOrgs     = "dash:orgs"
-	dashImport   = "dash:import"
-	dashCampaign = "dash:campaign"
-	dashStaff    = "dash:staff"
-	dashLicences = "dash:licences"
-	dashTemplate = "dash:template"
-	dashResume   = "dash:resume"
-	dashHome     = "dash:home"
-	dashPending  = "dash:pending"
-	dashProducts = "dash:products"
-	dashChannel  = "dash:channel"
-	dashReport   = "dash:report"
-	dashLeads    = "dash:leads"
+	dashNewOrg         = "dash:neworg"
+	dashOrgs           = "dash:orgs"
+	dashImport         = "dash:import"
+	dashCampaign       = "dash:campaign"
+	dashStaff          = "dash:staff"
+	dashLicences       = "dash:licences"
+	dashLicenceView    = "dash:lic:view"
+	dashLicenceMissing = "dash:lic:missing"
+	dashTemplate       = "dash:template"
+	dashResume         = "dash:resume"
+	dashHome           = "dash:home"
+	dashPending        = "dash:pending"
+	dashProducts       = "dash:products"
+	dashChannel        = "dash:channel"
+	dashReport         = "dash:report"
+	dashLeads          = "dash:leads"
 
 	dashNewProduct    = "dash:newproduct"
 	dashProductSearch = "dash:productsearch"
@@ -147,7 +149,17 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 		if err := respond(); err != nil {
 			return err
 		}
-		return h.handleLicenses(c)
+		return h.renderLicenceMenu(c)
+	case dashLicenceView:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderLicenceList(c, 0, true)
+	case dashLicenceMissing:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderLicenceList(c, 0, false)
 	case dashTemplate:
 		if err := respond(); err != nil {
 			return err

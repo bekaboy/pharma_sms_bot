@@ -58,7 +58,7 @@ func TestEveryScreenButtonIsRoutable(t *testing.T) {
 func TestNavigationScreensOfferAWayBack(t *testing.T) {
 	back := "dash:home"
 	for _, name := range []string{
-		"orgsEmpty", "errorWithRetry", "licencesEmpty",
+		"orgsEmpty", "errorWithRetry", "licenceMenu", "licencesEmpty",
 		"templateChooser", "importHelp", "formatChooser", "formatChooserCt",
 	} {
 		found := false

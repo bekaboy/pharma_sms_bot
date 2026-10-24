@@ -86,3 +86,14 @@ func firstLine(s string) string {
 	}
 	return strings.TrimSpace(s)
 }
+
+func TestCompanyQueryRejectsConflictingLicenceFilters(t *testing.T) {
+	c := &SupabaseClient{}
+	_, err := c.FindCompanies(context.Background(), CompanyQuery{
+		HasLicense:     true,
+		MissingLicense: true,
+	})
+	if err == nil {
+		t.Fatal("expected conflicting licence filters to be rejected")
+	}
+}

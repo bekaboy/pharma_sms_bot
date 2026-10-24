@@ -355,7 +355,7 @@ func Medicines(data string) (*Result[services.Medicine], error) {
 		if !services.ValidProductType(productType) {
 			res.Rejected = append(res.Rejected, RowError{
 				Row: line, Field: "product_type", Value: productType,
-				Msg: "expected medicine or equipment",
+				Msg: "expected medicine, equipment or general",
 			})
 			continue
 		}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/httpsms/telegram-bot/internal/fsm"
 	"github.com/httpsms/telegram-bot/internal/services"
@@ -316,15 +317,46 @@ func (h *AdminHandler) handleOrgLicenceUploadText(c tb.Context, text string) err
 		h.fsm.ClearState(ctx, userID)
 		return h.showOrgProfile(c, &services.Company{ID: state.Data["company_id"]})
 	}
+	short := state.Data["org_short"]
+	if short == "" {
+		short = services.ShortID(state.Data["company_id"])
+	}
+	markup := &tb.ReplyMarkup{}
+	inlineRow(markup, tb.Btn{Text: "❌ Cancel", Data: "org:" + short + ":lic"})
 	return c.Send("📎 Attach the licence as a PDF, JPG or PNG using the attachment button.\n\n"+
-		"Send `-` to cancel.", tb.ModeMarkdown)
+		"Send `-` to cancel.", markup, tb.ModeMarkdown)
 }
 
-// sendOrgLicence sends what the button promises: the permit details first, then
-// the stored document as a file.
-//
-// The details are a separate message rather than the document caption because
-// Telegram truncates captions, and the TIN is the part the operator came for.
+func (h *AdminHandler) setOrgLicenceUploadState(ctx context.Context, userID int64, companyID string) error {
+	return h.fsm.SetState(ctx, userID, fsm.StateOrgLicenceUpload, map[string]string{
+		"company_id": companyID,
+		"org_short":  services.ShortID(companyID),
+	}, 0)
+}
+
+func (h *AdminHandler) startOrgLicenceUpload(c tb.Context, comp *services.Company) error {
+	ctx := context.Background()
+	if h.r2 == nil {
+		return c.Send("⚠️ File storage is not configured on this server, so uploads are unavailable.")
+	}
+	h.clearLicenceUploadState(ctx, c.Sender().ID)
+	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(comp.ID))
+	if err := h.setOrgLicenceUploadState(ctx, c.Sender().ID, comp.ID); err != nil {
+		return c.Send("❌ Could not start the upload: " + err.Error())
+	}
+	markup := &tb.ReplyMarkup{}
+	inlineRow(markup, tb.Btn{Text: "❌ Cancel", Data: "org:" + services.ShortID(comp.ID) + ":lic"})
+	return c.Send("📎 *Licence document*\n\nAttach a PDF, JPG or PNG using the attachment button.\n\nSend `-` to cancel.",
+		markup, tb.ModeMarkdown)
+}
+
+func formatLicenceDate(t *time.Time) string {
+	if t == nil || t.IsZero() {
+		return "not set"
+	}
+	return t.Format("02 Jan 2006")
+}
+
 func (h *AdminHandler) sendOrgLicence(c tb.Context, comp *services.Company) error {
 	ctx := context.Background()
 
@@ -335,6 +367,14 @@ func (h *AdminHandler) sendOrgLicence(c tb.Context, comp *services.Company) erro
 	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(profile.ID))
 	h.clearLicenceUploadState(ctx, c.Sender().ID)
 
+	docs, docsErr := h.supabase.LicencesForCompany(ctx, profile.ID)
+	document := "missing"
+	if docsErr != nil {
+		document = "could not be read"
+	} else if len(docs) > 0 {
+		document = fmt.Sprintf("attached (%d)", len(docs))
+	}
+
 	orgType := services.OrgTypeLabel(profile.OrgType)
 	if orgType == "" {
 		orgType = "not set"
@@ -343,31 +383,50 @@ func (h *AdminHandler) sendOrgLicence(c tb.Context, comp *services.Company) erro
 	if tin == "" {
 		tin = "not set"
 	}
+	licenseNumber := strings.TrimSpace(profile.LicenseNumber)
+	if licenseNumber == "" {
+		licenseNumber = "not set"
+	}
+	licenseType := strings.TrimSpace(profile.LicenseType)
+	if licenseType == "" {
+		licenseType = "not set"
+	}
 
-	header := fmt.Sprintf("📄 *Licence — %s*\n\nType: %s\nTIN: %s",
-		escapeMD(profile.Name), orgType, escapeMD(tin))
-	back := &tb.ReplyMarkup{}
-	inlineRow(back, tb.Btn{Text: "↩ Back", Data: "org:" + services.ShortID(profile.ID) + ":view"})
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "📄 *Licence — %s*\n\n", escapeMD(profile.Name))
+	fmt.Fprintf(&sb, "Type: %s\n", escapeMD(orgType))
+	fmt.Fprintf(&sb, "TIN: %s\n", escapeMD(tin))
+	fmt.Fprintf(&sb, "Licence number: %s\n", escapeMD(licenseNumber))
+	fmt.Fprintf(&sb, "Licence type: %s\n", escapeMD(licenseType))
+	fmt.Fprintf(&sb, "Issued: %s\n", formatLicenceDate(profile.LicenseIssuedAt))
+	fmt.Fprintf(&sb, "Expires: %s\n", formatLicenceDate(profile.LicenseExpiresAt))
+	fmt.Fprintf(&sb, "Document: %s", document)
+	header := sb.String()
+
+	short := services.ShortID(profile.ID)
+	markup := &tb.ReplyMarkup{}
+	if h.r2 != nil {
+		inlineRow(markup, tb.Btn{Text: "📎 Upload / replace", Data: "org:" + short + ":licup"})
+	}
+	inlineRow(markup,
+		tb.Btn{Text: "↩ Back", Data: "org:" + short + ":view"},
+		homeButton(),
+	)
 
 	if h.r2 == nil {
-		return c.Send(header+"\n\n⚠️ File storage is not configured, so no document can be sent.",
-			back, tb.ModeMarkdown)
+		return c.Send(header+"\n\n⚠️ File storage is not configured, so no document can be sent or uploaded.",
+			markup, tb.ModeMarkdown)
 	}
-
-	docs, err := h.supabase.LicencesForCompany(ctx, profile.ID)
-	if err != nil {
-		return c.Send(header+"\n\nCould not read the stored documents.", back, tb.ModeMarkdown)
+	if docsErr != nil {
+		return c.Send(header+"\n\nCould not read the stored documents.", markup, tb.ModeMarkdown)
 	}
 	if len(docs) == 0 {
-		_ = h.fsm.SetState(ctx, c.Sender().ID, fsm.StateOrgLicenceUpload, map[string]string{
-			"company_id": profile.ID,
-			"org_short":  services.ShortID(profile.ID),
-		}, 0)
+		_ = h.setOrgLicenceUploadState(ctx, c.Sender().ID, profile.ID)
 		return c.Send(header+"\n\n_No licence document on file._\n\nAttach a PDF, JPG or PNG now and it will be stored.",
-			back, tb.ModeMarkdown)
+			markup, tb.ModeMarkdown)
 	}
 
-	if err := c.Send(header, back, tb.ModeMarkdown); err != nil {
+	if err := c.Send(header, markup, tb.ModeMarkdown); err != nil {
 		return err
 	}
 

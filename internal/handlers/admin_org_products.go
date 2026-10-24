@@ -301,6 +301,7 @@ func (h *AdminHandler) promptProductEditField(c tb.Context, ctx context.Context,
 		inlineRow(markup,
 			tb.Btn{Text: services.ProductTypeLabel(services.ProductTypeMedicine), Data: "ptype:" + services.ProductTypeMedicine},
 			tb.Btn{Text: services.ProductTypeLabel(services.ProductTypeEquipment), Data: "ptype:" + services.ProductTypeEquipment},
+			tb.Btn{Text: services.ProductTypeLabel(services.ProductTypeGeneral), Data: "ptype:" + services.ProductTypeGeneral},
 		)
 		return c.Send(msg+"\n\nTap a type or type it.", markup, tb.ModeMarkdown)
 	}
@@ -388,7 +389,7 @@ func validateProductEditValue(key, value string) (string, error) {
 	switch key {
 	case "product_type":
 		if !services.ValidProductType(strings.ToLower(value)) {
-			return "", fmt.Errorf("type must be medicine or equipment")
+			return "", fmt.Errorf("type must be medicine, equipment or general")
 		}
 		return strings.ToLower(value), nil
 	case "dosage_form":

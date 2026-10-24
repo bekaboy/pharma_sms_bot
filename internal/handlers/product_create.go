@@ -152,6 +152,26 @@ func (h *AdminHandler) handleNewProductCallback(c tb.Context, data string) error
 	return h.renderNewProductOrgPicker(c, offset)
 }
 
+// handleProductCancelCallback returns the builder to the organisation's product
+// section instead of the dashboard. The callback carries the short id because
+// the FSM state is cleared before the organisation is resolved.
+func (h *AdminHandler) handleProductCancelCallback(c tb.Context, data string) error {
+	short := strings.TrimPrefix(data, "prodcancel:")
+	ctx := context.Background()
+	h.fsm.ClearState(ctx, c.Sender().ID)
+	if err := c.Respond(&tb.CallbackResponse{Text: "Cancelled"}); err != nil {
+		return err
+	}
+	if short == "" {
+		return h.renderDashboard(c)
+	}
+	comp, err := h.supabase.ResolveCompany(ctx, short)
+	if err != nil {
+		return h.renderDashboard(c)
+	}
+	return h.showOrgProductsMenu(c, comp)
+}
+
 // handleProductCreateStep consumes one answer and asks the next question.
 func (h *AdminHandler) handleProductCreateStep(c tb.Context, text string) error {
 	ctx := context.Background()
@@ -170,8 +190,7 @@ func (h *AdminHandler) handleProductCreateStep(c tb.Context, text string) error 
 
 	trimmed := strings.TrimSpace(text)
 	if strings.EqualFold(trimmed, "cancel") {
-		h.fsm.ClearState(ctx, userID)
-		return c.Send("Cancelled. No product was created.")
+		return h.cancelProductCreate(c, ctx, userID, state)
 	}
 
 	step := state.Step
@@ -202,10 +221,29 @@ func (h *AdminHandler) handleProductCreateStep(c tb.Context, text string) error 
 	return h.advanceProductCreate(c, ctx, userID, state, step)
 }
 
+func (h *AdminHandler) cancelProductCreate(c tb.Context, ctx context.Context, userID int64, state *services.FSMState) error {
+	orgShort := ""
+	if state != nil {
+		orgShort = state.Data["org_short"]
+	}
+	h.fsm.ClearState(ctx, userID)
+	if orgShort == "" {
+		return c.Send("Cancelled. No product was created.")
+	}
+	comp, err := h.supabase.ResolveCompany(ctx, orgShort)
+	if err != nil {
+		return c.Send("Cancelled. No product was created.")
+	}
+	return h.showOrgProductsMenu(c, comp)
+}
+
 // advanceProductCreate is the single place that moves the manual builder on.
 // Typed answers, choice buttons and Skip all use it, so their behaviour cannot
 // drift apart.
 func (h *AdminHandler) advanceProductCreate(c tb.Context, ctx context.Context, userID int64, state *services.FSMState, step int) error {
+	if step >= 0 && step < len(productCreateFields) && productCreateFields[step].key == "product_type" {
+		state.Data["product_type"] = normalizeProductCreateType(state.Data["product_type"])
+	}
 	if err := h.fsm.SetState(ctx, userID, fsm.StateProductCreate, state.Data, step+1); err != nil {
 		return c.Send("❌ Could not save your progress: " + err.Error())
 	}
@@ -228,10 +266,7 @@ func (h *AdminHandler) finishProductCreate(c tb.Context, ctx context.Context, us
 		return h.promptProductIdentity(c, ctx, userID, state)
 	}
 
-	productType := strings.ToLower(strings.TrimSpace(d["product_type"]))
-	if !services.ValidProductType(productType) {
-		productType = services.ProductTypeMedicine
-	}
+	productType := normalizeProductCreateType(d["product_type"])
 
 	var expiry *time.Time
 	if raw := strings.TrimSpace(d["expiry"]); raw != "" {
@@ -294,7 +329,7 @@ func (h *AdminHandler) promptProductIdentity(c tb.Context, ctx context.Context, 
 			Data: fmt.Sprintf("prodjump:%d", step),
 		})
 	}
-	inlineRow(markup, tb.Btn{Text: "❌ Cancel", Data: cbAdminCancel})
+	inlineRow(markup, tb.Btn{Text: "❌ Cancel", Data: productCancelData(state)})
 	return c.Send("❌ This product needs at least one name.\n\nWhich do you have?", markup, tb.ModeMarkdown)
 }
 
@@ -426,6 +461,14 @@ func (h *AdminHandler) sendProductCreated(c tb.Context, created *services.Medici
 	return c.Send(sb.String(), markup, tb.ModeMarkdown)
 }
 
+func normalizeProductCreateType(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" || !services.ValidProductType(value) {
+		return services.ProductTypeGeneral
+	}
+	return value
+}
+
 func productFieldIndex(key string) int {
 	for i, f := range productCreateFields {
 		if f.key == key {
@@ -454,7 +497,7 @@ func nextProductQuestion(n, step int) string {
 	}
 	switch {
 	case f.key == "product_type":
-		return head + "\n\nTap an option below, type it, or tap Skip (defaults to medicine)."
+		return head + "\n\nTap an option below, type it, or tap Skip (no type)."
 	case len(f.choice) > 0:
 		return head + "\n\nTap an option below, type it, or tap Skip."
 	case f.key == "expiry":
@@ -476,7 +519,7 @@ func productQuestionKeyboard(state *services.FSMState) *tb.ReplyMarkup {
 	}
 	field := productCreateFields[state.Step]
 	if len(field.choice) == 0 {
-		return adminPromptKeyboard(fmt.Sprintf("prodskip:%d", state.Step))
+		return productPromptKeyboard(state, fmt.Sprintf("prodskip:%d", state.Step))
 	}
 
 	markup := &tb.ReplyMarkup{}
@@ -497,9 +540,27 @@ func productQuestionKeyboard(state *services.FSMState) *tb.ReplyMarkup {
 	}
 	inlineRow(markup,
 		tb.Btn{Text: "⏭️ Skip", Data: fmt.Sprintf("prodskip:%d", state.Step)},
-		tb.Btn{Text: "❌ Cancel", Data: cbAdminCancel},
+		tb.Btn{Text: "❌ Cancel", Data: productCancelData(state)},
 	)
 	return markup
+}
+
+func productCancelData(state *services.FSMState) string {
+	if state != nil && state.Data["org_short"] != "" {
+		return "prodcancel:" + state.Data["org_short"]
+	}
+	return cbAdminCancel
+}
+
+func productPromptKeyboard(state *services.FSMState, skipData string) *tb.ReplyMarkup {
+	m := &tb.ReplyMarkup{}
+	row := make([]tb.Btn, 0, 2)
+	if skipData != "" {
+		row = append(row, tb.Btn{Text: "⏭️ Skip", Data: skipData})
+	}
+	row = append(row, tb.Btn{Text: "❌ Cancel", Data: productCancelData(state)})
+	inlineRow(m, row...)
+	return m
 }
 
 func productChoiceLabel(key, value string) string {
@@ -543,7 +604,7 @@ func validateProductField(f productField, raw string) (string, error) {
 		if services.ValidProductType(lower) {
 			return lower, nil
 		}
-		return "", fmt.Errorf("%q is not a valid product type; use medicine or equipment", v)
+		return "", fmt.Errorf("%q is not a valid product type; use medicine, equipment or general", v)
 	case "price", "bulk_price":
 		if _, ok := parseStrictNumber(v); !ok {
 			return "", fmt.Errorf("%s %q is not a number", f.label, v)

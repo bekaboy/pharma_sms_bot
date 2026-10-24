@@ -25,6 +25,8 @@ type MedicineListItem struct {
 	ShortID         string     `json:"short_id"`
 	CompanyID       string     `json:"company_id"`
 	CompanyName     string     `json:"company_name"`
+	CompanyLocation string     `json:"company_location"`
+	CompanyPhone    string     `json:"company_phone"`
 	Name            string     `json:"name"`
 	Category        string     `json:"category"`
 	Unit            string     `json:"unit"`
@@ -69,7 +71,8 @@ type MedicineListItem struct {
 // scan order -- a failure that shows up as "product not found" rather than as a
 // clear error.
 const medicineColumns = `
-	m.id, m.short_id, m.company_id, co.name, m.name, COALESCE(m.category,''), COALESCE(m.unit,''),
+	m.id, m.short_id, m.company_id, co.name, COALESCE(co.location,''), COALESCE(co.phone,''),
+	m.name, COALESCE(m.category,''), COALESCE(m.unit,''),
 	COALESCE(m.price,0), COALESCE(m.stock_qty,0), m.expiry_date, COALESCE(m.notes,''),
 	m.promotion_status, COALESCE(m.rejection_reason,''), m.submitted_at, m.reviewed_at,
 	COALESCE(m.brand,''), COALESCE(m.generic_name,''), COALESCE(m.strength,''),
@@ -84,7 +87,8 @@ const medicineColumns = `
 // scanMedicine reads one row in medicineColumns order.
 func scanMedicine(row pgx.Row) (*MedicineListItem, error) {
 	var m MedicineListItem
-	err := row.Scan(&m.ID, &m.ShortID, &m.CompanyID, &m.CompanyName, &m.Name, &m.Category,
+	err := row.Scan(&m.ID, &m.ShortID, &m.CompanyID, &m.CompanyName, &m.CompanyLocation, &m.CompanyPhone,
+		&m.Name, &m.Category,
 		&m.Unit, &m.Price, &m.StockQty, &m.ExpiryDate, &m.Notes,
 		&m.PromotionStatus, &m.RejectionReason, &m.SubmittedAt, &m.ReviewedAt,
 		&m.Brand, &m.GenericName, &m.Strength, &m.DosageForm, &m.Manufacturer,

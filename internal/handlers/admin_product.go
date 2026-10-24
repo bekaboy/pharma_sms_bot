@@ -235,17 +235,28 @@ func (h *AdminHandler) handleProductFind(c tb.Context) error {
 }
 
 func (h *AdminHandler) searchProducts(c tb.Context, search string) error {
+	return h.renderProductSearch(c, search, 0, false)
+}
+
+func (h *AdminHandler) searchProductsPage(c tb.Context, search string, offset int) error {
+	return h.renderProductSearch(c, search, offset, true)
+}
+
+func (h *AdminHandler) renderProductSearch(c tb.Context, search string, offset int, paged bool) error {
 	ctx := context.Background()
 
 	page, err := h.supabase.FindProducts(ctx, services.ProductQuery{
 		Search: search,
-		Offset: 0,
+		Offset: offset,
 		Limit:  callbackPageSize,
 	})
 	if err != nil {
 		return Screen{Text: "❌ Search failed.", Markup: errorButtons(dashProductSearch)}.Send(c)
 	}
 	if page.Empty() {
+		if offset > 0 {
+			return h.renderProductSearch(c, search, 0, paged)
+		}
 		return Screen{
 			Text:   fmt.Sprintf("🔍 No product matches %q.", search),
 			Markup: nextStepHint("🔍 Search again", dashProductSearch),
@@ -255,13 +266,54 @@ func (h *AdminHandler) searchProducts(c tb.Context, search string) error {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "🔍 *%q* — %s\n\n", escapeMD(search), page.Range())
 	for _, p := range page.Items {
-		fmt.Fprintf(&sb, "*%s*\n   %s · %.2f ETB · %d in stock\n   `%s`\n\n",
-			productLabel(p), escapeMD(p.CompanyName), p.Price, p.StockQty, services.ShortID(p.ID))
+		sb.WriteString(productSearchLine(p))
 	}
+	return SendChunked(c, sb.String(), productSearchMarkup(page, paged), tb.ModeMarkdown)
+}
+
+func productSearchLine(p services.MedicineListItem) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "*%s*\n   %s", productLabel(p), escapeMD(p.CompanyName))
+	if location := strings.TrimSpace(p.CompanyLocation); location != "" {
+		fmt.Fprintf(&sb, " · %s", escapeMD(location))
+	}
+	sb.WriteString("\n")
+	if phone := strings.TrimSpace(p.CompanyPhone); phone != "" {
+		fmt.Fprintf(&sb, "   📞 %s\n", escapeMD(phone))
+	}
+	price := services.PriceText(p.Price)
+	if price == "" {
+		price = "price not set"
+	}
+	stock := services.StockText(p.StockQty)
+	if stock == "" {
+		stock = "out of stock"
+	}
+	fmt.Fprintf(&sb, "   %s · %s\n   `%s`\n\n", price, stock, services.ShortID(p.ID))
+	return sb.String()
+}
+
+func productSearchMarkup(page services.Page[services.MedicineListItem], paged bool) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
+	for _, p := range page.Items {
+		inlineRow(markup,
+			tb.Btn{Text: "📦 " + truncateLabel(p.Name), Data: "prde:" + services.ShortID(p.ID) + ":menu"},
+			tb.Btn{Text: "🏢 " + truncateLabel(p.CompanyName), Data: "org:" + services.ShortID(p.CompanyID) + ":view"},
+		)
+	}
+	if paged && (page.HasPrev() || page.HasNext()) {
+		var nav []tb.Btn
+		if page.HasPrev() {
+			nav = append(nav, tb.Btn{Text: "◀️", Data: fmt.Sprintf("ps:%d", page.PrevOffset())})
+		}
+		if page.HasNext() {
+			nav = append(nav, tb.Btn{Text: "▶️", Data: fmt.Sprintf("ps:%d", page.NextOffset())})
+		}
+		inlineRow(markup, nav...)
+	}
 	inlineRow(markup, tb.Btn{Text: "🔍 Search again", Data: dashProductSearch})
 	inlineRow(markup, backRow()...)
-	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
+	return markup
 }
 
 // handleProductMissingImages is the bulk-attach worklist. At tens of thousands
