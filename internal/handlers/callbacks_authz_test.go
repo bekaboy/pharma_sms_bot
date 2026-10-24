@@ -31,6 +31,10 @@ func TestAdminCallbacksRequireAdmin(t *testing.T) {
 		"rep:abc123",
 		"dash:report",
 		"dash:leads",
+		"dash:newproduct",
+		"dash:productsearch",
+		"np:0",
+		"npo:abc123def456",
 	}
 	for _, data := range adminOnly {
 		route, ok := h.routeFor(data)

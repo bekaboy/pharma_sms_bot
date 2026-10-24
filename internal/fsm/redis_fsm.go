@@ -49,6 +49,7 @@ const (
 	StateOrgLicenceUpload = "org_licence_upload"
 	// The same for one product field. The product and field travel in Data.
 	StateProductEditField = "product_edit_field"
+	StateProductSearch    = "product_search"
 	// The channel composer: importer, selected products and destination travel
 	// in Data. Every step is a button, so the state is a scratchpad rather than
 	// a text prompt.

@@ -1,0 +1,102 @@
+# Telegram Admin Bot Upgrade — Implementation Plan
+
+Canonical repo: `/home/paradox/sms platform/SMS/work/pharma_sms_bot`
+
+## Confirmed Decisions
+
+- Edit admin callback screens in place; typed prompts remain new messages.
+- Remove Templates, Campaigns, Staff and Leads from the dashboard only; keep existing commands and callback routes working.
+- License screens show TIN, org type, license number/expiry, stored documents and upload/replace.
+- New Product opens the type chooser immediately: Medicine / Equipment / Skip / Cancel, with a back-to-products path.
+- Skip means no type, not medicine.
+- Channel manager supports channels, groups and supergroups, with multi-target posting.
+- Reports are per organisation with 7/30/90/all ranges and CSV export; no revenue because no order/payment data exists.
+- Product Search matches name, brand, generic name, manufacturer and equipment name.
+- Deploy after tests pass.
+
+## Phase 1: Edit-in-place Foundation + Dashboard
+
+- Add `internal/handlers/edit.go` with an `editAwareContext` that embeds `tb.Context`.
+- Edit the first string payload of an admin callback in place.
+- Ignore Telegram's "message not modified" responses.
+- Fall back to a normal send for old messages, missing messages, non-text messages, edit expiry and over-long text.
+- Clear stale keyboards by sending an empty inline markup when no new markup is supplied.
+- Make chunked screens edit the first chunk and send the remaining chunks normally.
+- Wrap only `route.admin` callbacks in `internal/handlers/callbacks.go`.
+- Restructure `internal/handlers/admin_dashboard.go`:
+  - New rows: New organisation / Report, Import / New product, Channel / Organisations, License / Product search.
+  - Keep conditional Continue setup and Approve organisations.
+  - Remove Templates, Campaigns/New promotion, Staff and Leads from the dashboard.
+  - Keep old constants and routes for backward compatibility.
+- Add functional New Product and Product Search entry points so no dashboard button is a dead end.
+- Update dashboard, screen contract, callback shape and authorization tests.
+- Add edit-helper tests with a fake `tb.Context`.
+
+## Phase 2: License Submenu
+
+- Wire `CompanyQuery.HasLicense` in `internal/services/catalogue_query.go`; reject conflicting filters.
+- Add `dash:lic:view` and `dash:lic:missing`.
+- Add paged callbacks `orgs:licv:<offset>` and `orgs:licm:<offset>`; keep `orgs:lic:<offset>` as the legacy missing list.
+- Refactor `renderMissingLicences` into a shared list renderer.
+- Open organisation license details through `org:<short>:lic`.
+- Extend `sendOrgLicence` with license number, type, issue date and expiry.
+- Add an upload/replace action for organisations that already have documents, reusing `StateOrgLicenceUpload`.
+- Add callback and screen tests.
+
+## Phase 3: New Product + General Type
+
+- Add migration `022_product_type_general.sql` allowing `medicine`, `equipment` and `general`.
+- Add `ProductTypeGeneral` and label it "General / no type".
+- Make Skip store `general`.
+- Add `prodcancel:<short>` to return to the organisation product section.
+- Add a back-to-products button for admin product creation.
+- Add a paged New Product organisation picker using `np:<offset>` and `npo:<short>`.
+- Preserve importer self-service behavior.
+- Update product/callback tests.
+
+## Phase 4: Product Search
+
+- Add `StateProductSearch` and route it through `TextRouter`.
+- Add `dash:productsearch` prompt and paged result callbacks.
+- Extend product search with `equipment_name`.
+- Add company location and phone to `MedicineListItem`.
+- Show product, organisation, location, phone, price and stock in results.
+- Add organisation and product buttons to results.
+- Update search/callback tests.
+
+## Phase 5: Per-Organization Reports
+
+- Add `internal/services/org_report.go`.
+- Add an organisation picker, 7/30/90/all ranges, delivery totals, leads, license and channel-post counts.
+- Add `rep:o:<short>:<range>` and `rep:csv:<short>:<range>`.
+- Keep legacy campaign reports reachable.
+- State clearly that revenue is unavailable.
+- Add report formatting/CSV tests.
+
+## Phase 6: Channel/Group Manager
+
+- Add migration `023_telegram_chat_registry.sql` for chat type, username, added_by, updated_at, batch_id and message_thread_id.
+- Handle `my_chat_member` and register chats only when added by an admin.
+- List, select and multi-target channels, groups and supergroups.
+- Add rich channel cards with photo, product details, organisation contact and CTA.
+- Fall back to text when a photo cannot be sent.
+- Add channel post history.
+- Fix the `/promo` channel-only audience blocker.
+- Enable `CHANNEL_POSTING_ENABLED` in Render; keep `TELEGRAM_CHANNEL_ID` as a legacy fallback.
+- Add registration and multi-target tests.
+
+## Phase 7: Verification and Deployment
+
+- Run `go build ./...`, `go test ./...` and `go vet ./...`.
+- Validate migrations against a scratch Postgres database.
+- Commit and push `main`; Render auto-deploy is enabled.
+- Verify Render deploy status and `/health`.
+- Smoke test dashboard editing, License, New Product, Product Search, Report/CSV and channel posting in Telegram.
+- Do not print secrets or run the production bot locally while Render's webhook is live.
+
+## Notes
+
+- Skip stores `general` because `medicines.product_type` is NOT NULL and constrained to medicine/equipment. This avoids a nullable-column migration.
+- Rich channel posts use one hero photo plus a product list and CTA. Scheduling and AI copy are out of scope for this pass.
+- Reports omit revenue; there is no order/payment source.
+- Edit-in-place cannot animate. Media messages are sent new.

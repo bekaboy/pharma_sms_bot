@@ -68,6 +68,10 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleOrgProductsCallback}, true
 	case strings.HasPrefix(data, "orgpc:"):
 		return callbackRoute{admin: true, handler: h.admin.handleOrgProductCreateCallback}, true
+	case strings.HasPrefix(data, "np:"):
+		return callbackRoute{admin: true, handler: h.admin.handleNewProductCallback}, true
+	case strings.HasPrefix(data, "npo:"):
+		return callbackRoute{admin: true, handler: h.admin.handleNewProductCallback}, true
 	case strings.HasPrefix(data, "orgr:"):
 		return callbackRoute{admin: true, handler: h.admin.handleApprovalReviewCallback}, true
 	case strings.HasPrefix(data, "pend:"):
@@ -168,6 +172,9 @@ func (h *CallbackHandler) handleCallback(c tb.Context) error {
 	}
 	if route.admin && !h.admin.authz.IsAdmin(context.Background(), c.Sender().ID) {
 		return c.Respond(&tb.CallbackResponse{Text: "Not authorized", ShowAlert: true})
+	}
+	if route.admin {
+		c = &editAwareContext{Context: c}
 	}
 	return route.handler(c, data)
 }

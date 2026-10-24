@@ -95,6 +95,63 @@ func (h *AdminHandler) startProductCreateFor(c tb.Context, orgRef, promotionStat
 		tb.ModeMarkdown)
 }
 
+func (h *AdminHandler) renderNewProductOrgPicker(c tb.Context, offset int) error {
+	page, err := h.supabase.FindCompanies(context.Background(), services.CompanyQuery{
+		Offset: offset,
+		Limit:  callbackPageSize,
+	})
+	if err != nil {
+		return Screen{Text: "❌ Could not load organisations.", Markup: errorButtons(dashNewProduct)}.Send(c)
+	}
+	if page.Empty() {
+		return Screen{
+			Text:   "📦 *No organisations yet.*\n\nCreate one first, then add products to it.",
+			Markup: onboardingButtons(),
+		}.Send(c)
+	}
+
+	markup := &tb.ReplyMarkup{}
+	for _, o := range page.Items {
+		inlineRow(markup, tb.Btn{
+			Text: orgButtonLabel(o),
+			Data: "npo:" + services.ShortID(o.ID),
+		})
+	}
+
+	var nav []tb.Btn
+	if page.HasPrev() {
+		prev := page.Offset - page.Limit
+		if prev < 0 {
+			prev = 0
+		}
+		nav = append(nav, tb.Btn{Text: "◀️", Data: fmt.Sprintf("np:%d", prev)})
+	}
+	if page.HasNext() {
+		nav = append(nav, tb.Btn{Text: "▶️", Data: fmt.Sprintf("np:%d", page.NextOffset())})
+	}
+	if len(nav) > 0 {
+		inlineRow(markup, nav...)
+	}
+	inlineRow(markup, backRow()...)
+
+	return Screen{
+		Text: fmt.Sprintf("📦 *New product* — %s\n\nWhich organisation is the product for?",
+			PageHint(page)),
+		Markup: markup,
+	}.Send(c)
+}
+
+func (h *AdminHandler) handleNewProductCallback(c tb.Context, data string) error {
+	if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+		return err
+	}
+	if strings.HasPrefix(data, "npo:") {
+		return h.startProductCreate(c, strings.TrimPrefix(data, "npo:"))
+	}
+	offset := services.ParseIntDefault(strings.TrimPrefix(data, "np:"), 0)
+	return h.renderNewProductOrgPicker(c, offset)
+}
+
 // handleProductCreateStep consumes one answer and asks the next question.
 func (h *AdminHandler) handleProductCreateStep(c tb.Context, text string) error {
 	ctx := context.Background()

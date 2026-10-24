@@ -17,6 +17,8 @@ func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
 	payloads := []string{
 		dashNewOrg, dashOrgs, dashImport, dashCampaign, dashStaff,
 		dashLicences, dashTemplate, dashResume,
+		dashNewProduct, dashProductSearch,
+		"np:0", "npo:abc123def456",
 
 		"choice:tpl:products", "choice:tpl:contacts",
 		"choice:upload:products", "choice:upload:contacts",
@@ -51,6 +53,7 @@ func TestCallbackPayloadsFitTelegramLimit(t *testing.T) {
 	payloads := []string{
 		dashNewOrg, dashOrgs, dashImport, dashCampaign, dashStaff,
 		dashLicences, dashTemplate, dashResume,
+		dashNewProduct, dashProductSearch, "np:0", "npo:abc123def456",
 		"choice:tpl:products", "choice:upload:contacts",
 		"choice:manual:abc123def456", "choice:contacts:", "choice:review:",
 		"tpl:products:csv", "tpl:contacts:xlsx", "tplhelp:products",
@@ -182,7 +185,8 @@ func TestNavCallbackPayloadsRoute(t *testing.T) {
 	for _, p := range []string{
 		"dash:home", "dash:neworg", "dash:orgs", "dash:import",
 		"dash:campaign", "dash:staff", "dash:licences", "dash:template",
-		"dash:resume",
+		"dash:resume", "dash:newproduct", "dash:productsearch",
+		"np:0", "npo:abc123def456",
 		"staff:new",
 		"camp:abc123def456",
 		"orgs:search", "orgs:new",

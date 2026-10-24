@@ -31,6 +31,9 @@ const (
 	dashReport   = "dash:report"
 	dashLeads    = "dash:leads"
 
+	dashNewProduct    = "dash:newproduct"
+	dashProductSearch = "dash:productsearch"
+
 	cbAdminCancel = "admcancel"
 )
 
@@ -155,6 +158,16 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderProductsEntry(c, ctx)
+	case dashNewProduct:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderNewProductOrgPicker(c, 0)
+	case dashProductSearch:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.startProductSearch(c)
 	case dashChannel:
 		if err := respond(); err != nil {
 			return err
@@ -242,38 +255,33 @@ func adminPromptKeyboard(skipData string) *tb.ReplyMarkup {
 func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 	m := &tb.ReplyMarkup{}
 
-	// New is always available. Continue appears beside it only when there is a
-	// half-finished wizard, so starting a new organisation and resuming one are
-	// two distinct taps rather than one button whose meaning changes.
-	primary := []tb.Btn{{Text: "➕ New organisation", Data: dashNewOrg}}
-	if resuming {
-		primary = append(primary, tb.Btn{Text: "⏯ Continue setup", Data: dashResume})
-	}
-	inlineRow(m, primary...)
-
-	// The approval queue leads while it is non-empty: it is the only dashboard
-	// item that is time-sensitive and the only one with someone blocked.
-	if hasPending {
-		inlineRow(m, tb.Btn{Text: "⏳ Approve organisations", Data: dashPending})
-	}
 	inlineRow(m,
-		tb.Btn{Text: "📋 Organisations", Data: dashOrgs},
-		tb.Btn{Text: "📄 Licences", Data: dashLicences},
+		tb.Btn{Text: "➕ New organisation", Data: dashNewOrg},
+		tb.Btn{Text: "📊 Report", Data: dashReport},
 	)
 	inlineRow(m,
 		tb.Btn{Text: "📥 Import", Data: dashImport},
-		tb.Btn{Text: "📊 Templates", Data: dashTemplate},
+		tb.Btn{Text: "📦 New product", Data: dashNewProduct},
 	)
 	inlineRow(m,
-		tb.Btn{Text: "📨 Campaigns", Data: dashCampaign},
-		tb.Btn{Text: "🚀 New promotion", Data: "promo:start"},
 		tb.Btn{Text: "📣 Channel", Data: dashChannel},
-		tb.Btn{Text: "👥 Staff", Data: dashStaff},
+		tb.Btn{Text: "🏢 Organisations", Data: dashOrgs},
 	)
 	inlineRow(m,
-		tb.Btn{Text: "📊 Reports", Data: dashReport},
-		tb.Btn{Text: "👥 Leads", Data: dashLeads},
+		tb.Btn{Text: "📄 License", Data: dashLicences},
+		tb.Btn{Text: "🔍 Product search", Data: dashProductSearch},
 	)
+
+	if resuming || hasPending {
+		var row []tb.Btn
+		if resuming {
+			row = append(row, tb.Btn{Text: "⏯ Continue setup", Data: dashResume})
+		}
+		if hasPending {
+			row = append(row, tb.Btn{Text: "⏳ Approve organisations", Data: dashPending})
+		}
+		inlineRow(m, row...)
+	}
 	return m
 }
 

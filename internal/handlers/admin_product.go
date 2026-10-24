@@ -243,10 +243,13 @@ func (h *AdminHandler) searchProducts(c tb.Context, search string) error {
 		Limit:  callbackPageSize,
 	})
 	if err != nil {
-		return c.Send("Search failed.")
+		return Screen{Text: "❌ Search failed.", Markup: errorButtons(dashProductSearch)}.Send(c)
 	}
 	if page.Empty() {
-		return c.Send(fmt.Sprintf("No product matches %q.", search))
+		return Screen{
+			Text:   fmt.Sprintf("🔍 No product matches %q.", search),
+			Markup: nextStepHint("🔍 Search again", dashProductSearch),
+		}.Send(c)
 	}
 
 	var sb strings.Builder
@@ -255,7 +258,10 @@ func (h *AdminHandler) searchProducts(c tb.Context, search string) error {
 		fmt.Fprintf(&sb, "*%s*\n   %s · %.2f ETB · %d in stock\n   `%s`\n\n",
 			productLabel(p), escapeMD(p.CompanyName), p.Price, p.StockQty, services.ShortID(p.ID))
 	}
-	return SendChunked(c, sb.String(), &tb.ReplyMarkup{}, tb.ModeMarkdown)
+	markup := &tb.ReplyMarkup{}
+	inlineRow(markup, tb.Btn{Text: "🔍 Search again", Data: dashProductSearch})
+	inlineRow(markup, backRow()...)
+	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 
 // handleProductMissingImages is the bulk-attach worklist. At tens of thousands

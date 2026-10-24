@@ -61,6 +61,8 @@ func (r *TextRouter) Handle(c tb.Context) error {
 			return r.admin.HandleOrgSearchText(c, c.Text())
 		case fsm.StateOrgEditField, fsm.StateProductEditField:
 			return r.admin.HandleText(c)
+		case fsm.StateProductSearch:
+			return r.admin.HandleProductSearchText(c, c.Text())
 		case fsm.StateOrgLicenceUpload:
 			return r.admin.handleOrgLicenceUploadText(c, c.Text())
 		}
