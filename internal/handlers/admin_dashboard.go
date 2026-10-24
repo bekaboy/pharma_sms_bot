@@ -189,7 +189,7 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 		if err := respond(); err != nil {
 			return err
 		}
-		return h.renderReports(c)
+		return h.renderOrgReportPicker(c, 0)
 	case dashLeads:
 		return h.handleDashboardLeads(c)
 

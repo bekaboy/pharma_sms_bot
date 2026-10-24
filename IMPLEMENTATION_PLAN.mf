@@ -75,7 +75,7 @@ Canonical repo: `/home/paradox/sms platform/SMS/work/pharma_sms_bot`
 
 ## Phase 6: Channel/Group Manager
 
-- Add migration `023_telegram_chat_registry.sql` for chat type, username, added_by, updated_at, batch_id and message_thread_id.
+- Add migration `024_telegram_chat_registry.sql` for chat type, username, added_by, updated_at, batch_id and message_thread_id.
 - Handle `my_chat_member` and register chats only when added by an admin.
 - List, select and multi-target channels, groups and supergroups.
 - Add rich channel cards with photo, product details, organisation contact and CTA.
