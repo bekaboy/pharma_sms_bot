@@ -130,21 +130,6 @@ func (c *SupabaseClient) FlagForReview(ctx context.Context, companyID, medicineI
 	return nil
 }
 
-// PromotableProducts lists what the composer may offer for one importer:
-// approved rows only. Paused organisations are filtered by the caller, which
-// already has the profile in hand.
-func (c *SupabaseClient) PromotableProducts(ctx context.Context, companyID string) ([]MedicineListItem, error) {
-	page, err := c.FindProducts(ctx, ProductQuery{
-		CompanyID:    companyID,
-		ReviewStatus: PromotionApproved,
-		Limit:        100,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return page.Items, nil
-}
-
 // SubmissionCount is the number of products in one state for an organisation,
 // used by the admin screens before offering a request button.
 func (c *SupabaseClient) SubmissionCount(ctx context.Context, companyID, status string) (int, error) {

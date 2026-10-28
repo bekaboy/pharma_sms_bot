@@ -8,64 +8,8 @@ import (
 	"time"
 )
 
-// Hard deleting an organisation also removes its campaign history. The delete
-// is explicitly confirmed in Telegram because that history is the delivery
-// ledger and cannot be recovered afterwards.
-func TestHardDeleteCompanyRemovesCampaignHistory(t *testing.T) {
-	url := os.Getenv("DATABASE_URL")
-	if url == "" {
-		t.Skip("DATABASE_URL not set; set it to run the live hard-delete check")
-	}
-	ctx := context.Background()
-
-	c, err := NewSupabaseClient(url)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	defer c.Close()
-
-	suffix := fmt.Sprintf("%06d", time.Now().UnixNano()%1000000)
-	var companyID, campaignID string
-	if err := c.Pool().QueryRow(ctx, `
-		INSERT INTO companies (name, invite_code) VALUES ($1, $2) RETURNING id
-	`, "zz-delete-cascade-"+suffix, "ZC"+suffix).Scan(&companyID); err != nil {
-		t.Fatalf("create company: %v", err)
-	}
-	defer func() {
-		_, _ = c.Pool().Exec(ctx, `DELETE FROM companies WHERE id = $1`, companyID)
-	}()
-
-	if err := c.Pool().QueryRow(ctx, `
-		INSERT INTO campaigns (company_id, recipient_count, status) VALUES ($1, 1, 'completed')
-		RETURNING id
-	`, companyID).Scan(&campaignID); err != nil {
-		t.Fatalf("create campaign: %v", err)
-	}
-
-	if err := c.HardDeleteCompany(ctx, companyID, 0); err != nil {
-		t.Fatalf("hard delete: %v", err)
-	}
-
-	for name, query := range map[string]string{
-		"company":  `SELECT count(*) FROM companies WHERE id = $1`,
-		"campaign": `SELECT count(*) FROM campaigns WHERE id = $1`,
-	} {
-		arg := companyID
-		if name == "campaign" {
-			arg = campaignID
-		}
-		var n int
-		if err := c.Pool().QueryRow(ctx, query, arg).Scan(&n); err != nil {
-			t.Fatalf("count %s: %v", name, err)
-		}
-		if n != 0 {
-			t.Fatalf("%s rows remain: %d", name, n)
-		}
-	}
-}
-
-// A hard delete with no campaign history removes the organisation, its products
-// and the media rows, and reports the object keys so the caller can clean R2.
+// A hard delete removes the organisation, its products and the media rows, and
+// reports the object keys so the caller can clean R2.
 func TestHardDeleteCompanyCleansUpDeleteableOrganisation(t *testing.T) {
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {

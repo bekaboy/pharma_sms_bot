@@ -23,7 +23,6 @@ const (
 	choiceManual   = "choice:manual:"
 	choiceContacts = "choice:contacts:"
 	choiceReview   = "choice:review:"
-	choiceCampaign = "choice:campaign:"
 	choiceProduct  = "choice:products:"
 	choiceFinish   = "choice:finish:"
 	choiceEdit     = "choice:edit:"
@@ -121,12 +120,6 @@ func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderContactsChoice(c, ctx)
-
-	case "campaign":
-		if err := respond(); err != nil {
-			return err
-		}
-		return h.startCampaignFromReview(c, ctx)
 
 	case "edit":
 		if err := respond(); err != nil {
@@ -258,8 +251,7 @@ func (h *AdminHandler) renderContactsChoice(c tb.Context, ctx context.Context) e
 
 	return c.Send(fmt.Sprintf(
 		"👥 *Contacts for %s*\n\n"+
-			"Contacts are the pharmacies and customers you message. A campaign needs them "+
-			"before it can send.\n\n"+
+			"Contacts are the pharmacies and customers you message.\n\n"+
 			"📄 Get a template  ·  📥 Upload a file",
 		escapeMD(org.Name)), markup, tb.ModeMarkdown)
 }
@@ -298,13 +290,10 @@ func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) erro
 	fmt.Fprintf(&b, "\nContacts: %d", profile.ContactCount)
 
 	if profile.LicenseMediaID == nil || strings.TrimSpace(*profile.LicenseMediaID) == "" {
-		b.WriteString("\n\n⚠️ No licence document on file. Campaigns stay paused until one is added.")
+		b.WriteString("\n\n⚠️ No licence document on file. Add one before the organisation starts trading.")
 	}
 
 	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
-		tb.Btn{Text: "📨 Start a campaign", Data: "choice:campaign:"},
-	)
 	inlineRow(markup,
 		tb.Btn{Text: "📦 Products", Data: "choice:products:" + services.ShortID(profile.ID)},
 		tb.Btn{Text: "👥 Contacts", Data: "choice:contacts:"},
@@ -314,13 +303,7 @@ func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) erro
 		tb.Btn{Text: "✅ Done", Data: "choice:finish:"},
 	)
 
-	footer := "\n\nPress *Start a campaign* to send a message to these contacts."
-	if products == 0 {
-		footer = "\n\nAdd products before sending a campaign — there is nothing to promote yet."
-	} else if profile.ContactCount == 0 {
-		footer = "\n\nAdd contacts before sending a campaign — there is nobody to send it to."
-	}
-
+	footer := "\n\nUse *Products* or *Contacts* to finish this organisation's profile, or *Done* to return."
 	return c.Send(b.String()+footer, markup, tb.ModeMarkdown)
 }
 
@@ -339,41 +322,6 @@ func medicineDetail(m services.Medicine) string {
 		parts = append(parts, s)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// startCampaignFromReview hands the operator straight into composing.
-//
-// The onboarding state is cleared first. The compose flow owns its own FSM
-// state, and starting it while a wizard state is still open would leave the
-// wizard's data visible to the campaign flow and the operator's next message
-// would be answered by the wrong handler.
-func (h *AdminHandler) startCampaignFromReview(c tb.Context, ctx context.Context) error {
-	org, ok := h.orgFor(ctx, c)
-	if !ok {
-		return h.noOrgMessage(c)
-	}
-
-	profile, err := h.supabase.LoadCompanyProfile(ctx, org.ID)
-	if err != nil {
-		return c.Send("❌ Could not load the organisation: " + err.Error())
-	}
-	if profile.ProductCount == 0 {
-		return c.Send("⚠️ There are no products in *"+escapeMD(org.Name)+"* yet.\n\n"+
-			"Add products first, then come back.", tb.ModeMarkdown)
-	}
-	if profile.ContactCount == 0 {
-		return c.Send("⚠️ *"+escapeMD(org.Name)+"* has no contacts yet.\n\n"+
-			"Add contacts first, then come back.", tb.ModeMarkdown)
-	}
-
-	if err := h.fsm.ClearState(ctx, c.Sender().ID); err != nil {
-		return c.Send("❌ Could not clear the previous session: " + err.Error())
-	}
-	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(org.ID))
-
-	return c.Send(fmt.Sprintf("📨 *Campaign for %s*\n\n%d products · %d contacts.\n\n"+
-		"Send `/compose` to choose products and write the message.",
-		escapeMD(org.Name), profile.ProductCount, profile.ContactCount), tb.ModeMarkdown)
 }
 
 // sendNoActiveOrg explains the one situation where the funnel cannot continue:

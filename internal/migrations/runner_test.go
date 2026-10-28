@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The bot's tables (companies, buyers, medicines, campaigns, templates) are
+// The bot's tables (companies, buyers, medicines, staff, audit_log) are
 // created only here -- the httpSMS API's GORM automigrate does not own them --
 // so a migration set missing 001 leaves a fresh database unable to start.
 func TestEmbeddedSetIsCompleteAndOrdered(t *testing.T) {

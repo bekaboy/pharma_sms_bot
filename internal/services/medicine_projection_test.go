@@ -15,9 +15,8 @@ import (
 //
 // CreateProduct and the importer write brand, generic name, strength, dosage
 // form, manufacturer, pack size and rx_required, but the admin list and the
-// single-product read stopped at notes, so no screen, the campaign composer or
-// the review summary could ever show them. A product was stored and read back
-// blank.
+// single-product read stopped at notes, so no screen or review summary could
+// ever show them. A product was stored and read back blank.
 //
 // A column list inside a SQL string is invisible to a compiler, so this asserts
 // every SELECT that reads the medicines table for the catalogue includes them.
@@ -75,8 +74,8 @@ func TestNoCatalogueSelectDropsPharmaceuticalColumns(t *testing.T) {
 			"projection, which already includes the pharmaceutical columns",
 		"product_query.go":   "paging and search return ids and counts, not full rows",
 		"catalogue_query.go": "aggregates only",
-		"channels.go": "projects a single image object key for a direct-message photo; " +
-			"a message needs the picture, not the catalogue detail",
+		"channel_media.go": "projects a single image object key for a channel post; " +
+			"a post needs the picture, not the catalogue detail",
 		"product_crud.go": "reads an id only, to test whether a product already exists " +
 			"under a normalised name",
 		"promotions.go": "the transition selects id and name only; it notifies about " +

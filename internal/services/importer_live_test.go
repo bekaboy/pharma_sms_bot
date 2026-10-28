@@ -228,8 +228,8 @@ func TestOrgInviteConsume(t *testing.T) {
 	}
 }
 
-// The admin → importer → admin round trip, with the composer's view checked at
-// each step: only approved rows are promotable, and every write is audited.
+// The admin → importer → admin round trip: every transition and every write is
+// audited.
 func TestPromotionTransitions(t *testing.T) {
 	c := liveClient(t)
 	ctx := context.Background()
@@ -299,17 +299,11 @@ func TestPromotionTransitions(t *testing.T) {
 		t.Fatalf("approve: %v", err)
 	}
 	assertAudit(t, c, "promotion.approved", created.ID)
-	if !promotable(t, c, companyID, created.ID) {
-		t.Fatal("approved product must be promotable")
-	}
 
 	if err := c.FlagForReview(ctx, companyID, created.ID, 1); err != nil {
 		t.Fatalf("flag for review: %v", err)
 	}
 	assertAudit(t, c, "promotion.flag_for_review", created.ID)
-	if promotable(t, c, companyID, created.ID) {
-		t.Fatal("flagged product must disappear from the composer set")
-	}
 	if err := c.FlagForReview(ctx, companyID, created.ID, 1); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("flagging a non-approved row must be a no-op, got %v", err)
 	}
@@ -356,18 +350,4 @@ func assertAudit(t *testing.T, c *SupabaseClient, action, targetID string) {
 	if n == 0 {
 		t.Fatalf("missing audit row %q for %s", action, targetID)
 	}
-}
-
-func promotable(t *testing.T, c *SupabaseClient, companyID, productID string) bool {
-	t.Helper()
-	items, err := c.PromotableProducts(context.Background(), companyID)
-	if err != nil {
-		t.Fatalf("promotable: %v", err)
-	}
-	for _, p := range items {
-		if p.ID == productID {
-			return true
-		}
-	}
-	return false
 }

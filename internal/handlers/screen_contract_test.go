@@ -77,8 +77,8 @@ func TestNavigationScreensOfferAWayBack(t *testing.T) {
 // assertion on shape as well as content.
 func TestDashboardIsThePrimaryScreen(t *testing.T) {
 	s := ScreenCatalogue()["dashboard"]
-	if got := len(s.Markup.InlineKeyboard); got != 4 {
-		t.Errorf("dashboard has %d rows, want 4", got)
+	if got := len(s.Markup.InlineKeyboard); got != 6 {
+		t.Errorf("dashboard has %d rows, want 6", got)
 	}
 	if s.ButtonCount() < 8 {
 		t.Errorf("dashboard has %d buttons, want at least 8", s.ButtonCount())
@@ -95,7 +95,7 @@ func TestDashboardIsThePrimaryScreen(t *testing.T) {
 // failure the dashboard work replaced: a button whose only effect was to print
 // the syntax of a command.
 func TestValidateCatchesCommandInstructions(t *testing.T) {
-	bad := Screen{Text: "Start one with: `/compose acme`", Markup: dashboardMarkup(false, false)}
+	bad := Screen{Text: "Start one with: `/missing acme`", Markup: dashboardMarkup(false, false)}
 	if problems := bad.Validate("bad"); len(problems) == 0 {
 		t.Error("a screen telling the operator to type a command must be reported")
 	}

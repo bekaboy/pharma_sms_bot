@@ -293,7 +293,7 @@ func (c *SupabaseClient) SetCompanyStatus(ctx context.Context, companyID, status
 	return nil
 }
 
-// SoftDeleteCompany hides an organisation while preserving its campaign history.
+// SoftDeleteCompany hides an organisation while preserving its history.
 func (c *SupabaseClient) SoftDeleteCompany(ctx context.Context, companyID string, byAdmin int64) error {
 	tag, err := c.pool.Exec(ctx, `
 		UPDATE companies SET deleted_at = now(), status = $2
@@ -314,11 +314,11 @@ func (c *SupabaseClient) SoftDeleteCompany(ctx context.Context, companyID string
 // The delete is a real DELETE rather than the soft delete, because the operator
 // asked for the organisation to disappear from the bot and the database. The
 // foreign keys into companies are ON DELETE CASCADE, so products, contacts,
-// media rows, templates and inbound events go with it.
+// media rows and inbound events go with it.
 //
-// Campaign history is deleted with the organisation. The caller is responsible
-// for warning the operator before reaching this point; the transaction and row
-// lock keep the delete consistent with anything being created at the same time.
+// The caller is responsible for warning the operator before reaching this
+// point; the transaction and row lock keep the delete consistent with anything
+// being created at the same time.
 func (c *SupabaseClient) HardDeleteCompany(ctx context.Context, companyID string, byAdmin int64) error {
 	tx, err := c.pool.Begin(ctx)
 	if err != nil {

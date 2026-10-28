@@ -81,7 +81,7 @@ func (h *ImporterHandler) RenderBoundMenu(c tb.Context) error {
 func (h *ImporterHandler) renderMenu(c tb.Context, profile *services.CompanyProfile) error {
 	note := ""
 	if profile.PromotionsPaused {
-		note = "\n\n⏸ Your promotions are paused. Your products stay hidden from campaigns until you resume."
+		note = "\n\n⏸ Your promotions are paused. Your products stay hidden from offers until you resume."
 	}
 
 	markup := &tb.ReplyMarkup{}
@@ -436,7 +436,7 @@ func (h *ImporterHandler) confirmDecline(c tb.Context, short string) error {
 		tb.Btn{Text: "Yes, decline", Data: "own:decline:" + short + ":yes"},
 		tb.Btn{Text: "Cancel", Data: "own:prod:" + short},
 	)
-	return c.Send("Decline this product? It will stop appearing in campaigns.", markup)
+	return c.Send("Decline this product? It will stop appearing in offers.", markup)
 }
 
 func (h *ImporterHandler) confirmPause(c tb.Context, profile *services.CompanyProfile) error {
@@ -446,7 +446,7 @@ func (h *ImporterHandler) confirmPause(c tb.Context, profile *services.CompanyPr
 		tb.Btn{Text: "Cancel", Data: "own:menu"},
 	)
 	return c.Send("Pause all promotions?\n\nYour products stay approved but disappear "+
-		"from campaigns and the buyer offers list until you resume.", markup)
+		"from the buyer offers list until you resume.", markup)
 }
 
 func (h *ImporterHandler) setPaused(c tb.Context, profile *services.CompanyProfile, paused bool) error {

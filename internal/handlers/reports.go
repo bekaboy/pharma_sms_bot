@@ -12,25 +12,16 @@ import (
 	tb "gopkg.in/telebot.v4"
 )
 
-// Reports read the delivery ledger and the customer timeline; they never
-// recount anything from the message text.
+// Reports read the customer timeline and channel posts; they never recount
+// anything from the message text.
 
 func (h *AdminHandler) handleReportCommand(c tb.Context) error {
-	args := args(c)
-	if len(args) == 0 {
-		return h.renderOrgReportPicker(c, 0)
-	}
-	return h.renderReport(c, args[0])
+	return h.renderOrgReportPicker(c, 0)
 }
 
 func (h *AdminHandler) handleReportCallback(c tb.Context, data string) error {
 	payload := strings.TrimPrefix(data, "rep:")
 	switch {
-	case payload == "campaigns":
-		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
-			return err
-		}
-		return h.renderCampaignReports(c)
 	case strings.HasPrefix(payload, "orgs:"):
 		offset := services.ParseIntDefault(strings.TrimPrefix(payload, "orgs:"), 0)
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
@@ -62,45 +53,8 @@ func (h *AdminHandler) handleReportCallback(c tb.Context, data string) error {
 		}
 		return h.sendOrgReportCSV(c, parts[0], parts[1])
 	default:
-		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
-			return err
-		}
-		return h.renderReport(c, payload)
+		return c.Respond(&tb.CallbackResponse{Text: "Unknown report", ShowAlert: true})
 	}
-}
-
-func (h *AdminHandler) renderCampaignReports(c tb.Context) error {
-	ctx := context.Background()
-	companies, err := h.supabase.ListCompanies(ctx)
-	if err != nil {
-		return c.Send("Could not load campaigns.")
-	}
-	ids := make([]string, 0, len(companies))
-	for _, co := range companies {
-		ids = append(ids, co.ID)
-	}
-	campaigns, err := h.supabase.ListRecentCampaigns(ctx, ids, 15)
-	if err != nil {
-		return c.Send("Could not load campaigns.")
-	}
-	if len(campaigns) == 0 {
-		return c.Send("No campaigns yet.", promoCancelButton())
-	}
-
-	markup := &tb.ReplyMarkup{}
-	for _, camp := range campaigns {
-		inlineRow(markup, tb.Btn{
-			Text: truncateLabel(fmt.Sprintf("%s · %s · %s", camp.CompanyName, services.ShortID(camp.ID), camp.Status)),
-			Data: "rep:" + services.ShortID(camp.ID),
-		})
-	}
-	inlineRow(markup,
-		tb.Btn{Text: "🏢 Organisations", Data: "rep:orgs:0"},
-		tb.Btn{Text: "👥 Leads", Data: "dash:leads"},
-		tb.Btn{Text: "🏠 Dashboard", Data: dashHome},
-	)
-	return c.Send("📊 *Campaign reports*\n\nPick a campaign to see delivery and engagement.",
-		markup, tb.ModeMarkdown)
 }
 
 func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
@@ -124,7 +78,7 @@ func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "📊 *Organisation reports* — %s\n\n", page.Range())
-	b.WriteString("Pick an organisation to see delivery, lead and channel activity.\n\n")
+	b.WriteString("Pick an organisation to see lead, consent and channel activity.\n\n")
 	b.WriteString("_Revenue is not available: there is no order or payment data._")
 
 	markup := &tb.ReplyMarkup{}
@@ -146,10 +100,7 @@ func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
 	if len(nav) > 0 {
 		inlineRow(markup, nav...)
 	}
-	inlineRow(markup,
-		tb.Btn{Text: "📊 Campaign reports", Data: "rep:campaigns"},
-		homeButton(),
-	)
+	inlineRow(markup, homeButton())
 	return SendChunked(c, b.String(), markup, tb.ModeMarkdown)
 }
 
@@ -167,9 +118,8 @@ func (h *AdminHandler) renderOrgRangePicker(c tb.Context, short string) error {
 	}
 	inlineRow(markup,
 		tb.Btn{Text: "↩ Organisations", Data: "rep:orgs:0"},
-		tb.Btn{Text: "📊 Campaign reports", Data: "rep:campaigns"},
+		homeButton(),
 	)
-	inlineRow(markup, homeButton())
 	return c.Send(fmt.Sprintf("📊 *Report — %s*\n\nChoose a period.", escapeMD(comp.Name)),
 		markup, tb.ModeMarkdown)
 }
@@ -226,16 +176,6 @@ func orgReportText(r *services.OrgReport) string {
 	fmt.Fprintf(&b, "Status: %s · Type: %s\n\n", escapeMD(status),
 		escapeMD(services.OrgTypeLabel(r.OrgType)))
 
-	b.WriteString("*Delivery*\n")
-	fmt.Fprintf(&b, "Campaigns: %d · Recipients: %d\n", r.Campaigns, r.Progress.Total)
-	fmt.Fprintf(&b, "Delivered: %d · Sent: %d · Failed: %d\n",
-		r.Progress.Delivered, r.Progress.Sent, r.Progress.Failed)
-	fmt.Fprintf(&b, "Queued: %d · Unknown: %d", r.Progress.Pending, r.Progress.Unknown)
-	if other := r.OtherDeliveries(); other > 0 {
-		fmt.Fprintf(&b, " · Other: %d", other)
-	}
-	b.WriteString("\n\n")
-
 	b.WriteString("*Engagement*\n")
 	fmt.Fprintf(&b, "Leads: %d · Replies: %d · Opt-outs: %d\n\n",
 		r.Leads, r.Replies, r.OptOuts)
@@ -255,9 +195,8 @@ func orgReportMarkup(short, rangeKey string) *tb.ReplyMarkup {
 	)
 	inlineRow(markup,
 		tb.Btn{Text: "🏢 Organisations", Data: "rep:orgs:0"},
-		tb.Btn{Text: "📊 Campaign reports", Data: "rep:campaigns"},
+		homeButton(),
 	)
-	inlineRow(markup, homeButton())
 	return markup
 }
 
@@ -275,7 +214,7 @@ func (h *AdminHandler) handleLeads(c tb.Context) error {
 		return c.Send("Could not load leads.")
 	}
 	if len(leads) == 0 {
-		return c.Send("No leads or replies yet.", promoCancelButton())
+		return c.Send("No leads or replies yet.")
 	}
 
 	var b strings.Builder
@@ -313,53 +252,6 @@ func leadLabel(eventType string) string {
 	default:
 		return eventType
 	}
-}
-
-func (h *AdminHandler) renderReport(c tb.Context, ref string) error {
-	ctx := context.Background()
-	campaignID, err := h.supabase.ResolveCampaign(ctx, ref)
-	if err != nil {
-		return c.Send("No campaign with that id.", promoCancelButton())
-	}
-	r, err := h.supabase.CampaignReport(ctx, campaignID)
-	if err != nil {
-		return c.Send("Could not load that report.")
-	}
-
-	events := make([]string, 0, 4)
-	for _, eventType := range []string{
-		services.EventQuoteRequested, services.EventCallbackRequested,
-		services.EventInterest, services.EventReplyReceived,
-	} {
-		if n := r.Events[eventType]; n > 0 {
-			events = append(events, fmt.Sprintf("%s: %d", leadLabel(eventType), n))
-		}
-	}
-	if len(events) == 0 {
-		events = []string{"none yet"}
-	}
-
-	text := fmt.Sprintf("📊 *Campaign %s*\n\n"+
-		"*From:* %s\n*Status:* %s · *Channel:* %s\n"+
-		"*Created:* %s\n\n"+
-		"*Delivery*\n"+
-		"Total: %d · Sent: %d · Delivered: %d\n"+
-		"Queued: %d · Failed: %d · Unknown: %d\n\n"+
-		"*Engagement*\n"+
-		"Leads: %d · Replies: %d · Opt-outs: %d\n%s",
-		escapeMD(r.ShortID), escapeMD(r.CompanyName), escapeMD(r.Status), escapeMD(r.Channel),
-		r.CreatedAt.UTC().Format("02 Jan 2006 15:04"),
-		r.Progress.Total, r.Progress.Sent, r.Progress.Delivered,
-		r.Progress.Pending, r.Progress.Failed, r.Progress.Unknown,
-		r.Leads, r.Replies, r.OptOuts, escapeMD(strings.Join(events, " · ")))
-
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
-		tb.Btn{Text: "👥 Leads", Data: "dash:leads"},
-		tb.Btn{Text: "📊 Campaigns", Data: "rep:campaigns"},
-		tb.Btn{Text: "🏠 Dashboard", Data: dashHome},
-	)
-	return c.Send(text, markup, tb.ModeMarkdown)
 }
 
 // SendDigest builds and delivers today's summary. force skips the once-a-day

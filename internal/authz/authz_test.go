@@ -6,7 +6,7 @@ import (
 )
 
 // An unconfigured admin allowlist must deny everyone. Defaulting to open would
-// expose every organisation's data and the broadcast command.
+// expose every organisation's data and every admin command.
 func TestBootstrapAdminFailsClosed(t *testing.T) {
 	a := New(nil, nil)
 

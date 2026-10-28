@@ -11,10 +11,9 @@ import (
 // Telegram update dedupe.
 //
 // Telegram retries any update it does not get a 2xx for within ~60 seconds. The
-// send path used to run inside the webhook handler, so a long campaign held the
+// send path used to run inside the webhook handler, so a long operation held the
 // request open past that window, Telegram redelivered the update, and the retry
-// started a second campaign to the same recipients -- twice the spend, twice the
-// messages to the same pharmacy.
+// ran it twice -- twice the spend, twice the messages to the same pharmacy.
 //
 // Claiming the update id before the handler runs closes that: a redelivery is
 // recognised and answered immediately.

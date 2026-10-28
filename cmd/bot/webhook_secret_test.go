@@ -14,8 +14,8 @@ import (
 //
 // With no secret, nothing authenticated the endpoint. Anyone who knew the URL
 // could POST an update whose from.id was an admin's user id and be treated as
-// that admin — creating organisations, importing data, and launching campaigns
-// to real recipients. The URL is not a secret; it is in the webhook registration
+// that admin — creating organisations, importing data, and sending messages to
+// real recipients. The URL is not a secret; it is in the webhook registration
 // and in every log line that prints it.
 //
 // The poller is constructed inline and needs a live bot to exercise, so this

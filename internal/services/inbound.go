@@ -54,7 +54,7 @@ var keywords = []Keyword{
 // deliberately not substring matching: a naive contains() check for "cancel"
 // would treat "cancelled cheque" as an opt-out, and one for "ok" would match
 // every message containing "stock". Either error silently changes what happens
-// to a contact's consent or to a campaign, so the boundaries are enforced.
+// to a contact's consent, so the boundaries are enforced.
 func MatchKeyword(text string) (Keyword, bool) {
 	words := strings.Fields(normaliseReply(text))
 	if len(words) == 0 {
@@ -245,49 +245,24 @@ func (c *SupabaseClient) FindBuyerByPhone(ctx context.Context, companyID, phone 
 // SetBuyerOptIn records or withdraws a contact's marketing consent.
 //
 // Consent is per contact, and it can be withdrawn after the fact even when it
-// was agreed up front, so this has to work in both directions and has to
-// record which direction it moved.
-//
-// Withdrawing consent also cancels this contact's queued recipients, in every
-// campaign of the organisation, including one running right now. Consent was
-// previously checked only when the recipients were staged, so a STOP that
-// arrived after staging was recorded, acknowledged to the operator, and then
-// ignored by the sender, which went on to text someone who had just asked it to
-// stop. Rows already in 'sending' are left alone: the message is gone and the
-// worker records its true outcome.
-//
-// The number of cancelled messages is returned so the operator can be told how
-// much the STOP actually stopped, instead of a vague "opted out" arriving while
-// the campaign they just started is still going out.
-func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone string, optIn bool) (int, error) {
+// was agreed up front, so this has to work in both directions.
+func (c *SupabaseClient) SetBuyerOptIn(ctx context.Context, companyID, phone string, optIn bool) error {
 	tag, err := c.pool.Exec(ctx,
 		`UPDATE buyers SET opt_in = $3 WHERE company_id = $1 AND phone_number = $2`,
 		companyID, phone, optIn)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return 0, ErrNotFound
+		return ErrNotFound
 	}
-	if optIn {
-		return 0, nil
-	}
-
-	cancelled, err := c.CancelQueuedForPhone(ctx, companyID, phone)
-	if err != nil {
-		// The opt-out itself is recorded; failing to cancel the queue is still
-		// worth surfacing, because those rows will be closed by the sweep at
-		// the start of the next dispatch instead.
-		return 0, fmt.Errorf("record opt-out but cancel queued recipients: %w", err)
-	}
-	return cancelled, nil
+	return nil
 }
 
 // SetBuyerTelegramOptIn records the Telegram half of a contact's consent.
 //
 // It is separate from SetBuyerOptIn because the two channels are independent:
-// a contact may stop Telegram messages and still want SMS, or the reverse. A
-// Telegram STOP only cancels Telegram delivery; the SMS path is unaffected.
+// a contact may stop Telegram messages and still want SMS, or the reverse.
 func (c *SupabaseClient) SetBuyerTelegramOptIn(ctx context.Context, companyID, phone string, optIn bool) error {
 	tag, err := c.pool.Exec(ctx,
 		`UPDATE buyers SET telegram_opt_in = $3 WHERE company_id = $1 AND phone_number = $2`,
@@ -321,53 +296,6 @@ func (c *SupabaseClient) FindBuyerByChatID(ctx context.Context, chatID int64) (*
 		return nil, err
 	}
 	return &b, nil
-}
-
-// CancelQueuedForPhone closes every recipient still waiting to be sent for one
-// contact of an organisation. It returns how many were cancelled.
-func (c *SupabaseClient) CancelQueuedForPhone(ctx context.Context, companyID, phone string) (int, error) {
-	tag, err := c.pool.Exec(ctx, `
-		UPDATE campaign_messages cm
-		   SET status = $3, error = 'contact opted out'
-		  FROM campaigns c
-		 WHERE c.company_id = $1
-		   AND cm.campaign_id = c.id
-		   AND cm.phone_number = $2
-		   AND cm.status = $4
-	`, companyID, phone, MsgFailed, MsgPending)
-	if err != nil {
-		return 0, err
-	}
-	return int(tag.RowsAffected()), nil
-}
-
-// CloseOptedOutRecipients closes a campaign's queued recipients whose contact
-// has since withdrawn consent.
-//
-// This is the sweep the sender runs before claiming: CancelQueuedForPhone
-// handles a STOP that arrives through the reply handler, but a row can also
-// become unsendable while nobody is looking, and leaving it queued would hold
-// the campaign open forever. The claim itself also refuses such rows, so the
-// ordering here is a convenience, not the guarantee.
-func (c *SupabaseClient) CloseOptedOutRecipients(ctx context.Context, campaignID string) (int, error) {
-	tag, err := c.pool.Exec(ctx, `
-		UPDATE campaign_messages cm
-		   SET status = $2, error = 'contact opted out'
-		  FROM campaigns c
-		 WHERE cm.campaign_id = $1
-		   AND c.id = cm.campaign_id
-		   AND cm.status = $3
-		   AND EXISTS (
-		       SELECT 1 FROM buyers b
-		        WHERE b.company_id = c.company_id
-		          AND b.phone_number = cm.phone_number
-		          AND b.opt_in = false
-		   )
-	`, campaignID, MsgFailed, MsgPending)
-	if err != nil {
-		return 0, err
-	}
-	return int(tag.RowsAffected()), nil
 }
 
 // ClaimInboundMessage records a reply, reporting whether it is new.
@@ -462,59 +390,4 @@ func (c *SupabaseClient) LinkBuyerTelegram(ctx context.Context, companyID, phone
 		return ErrNotFound
 	}
 	return nil
-}
-
-// TelegramCampaignRecipients returns the contacts a Telegram campaign can
-// reach, with the product image attached for each.
-//
-// Contacts without a linked chat or without Telegram consent are excluded, and
-// the reason is reported so a campaign that reaches nobody is explainable
-// rather than mysterious.
-func (c *SupabaseClient) TelegramCampaignRecipients(ctx context.Context, companyID string, medicineIDs []string) ([]TelegramContact, map[string]int, error) {
-	rows, err := c.pool.Query(ctx, `
-		SELECT b.telegram_chat_id, b.phone_number, COALESCE(b.name,''), b.telegram_opt_in,
-		       COALESCE(b.telegram_username,'')
-		  FROM buyers b
-		 WHERE b.company_id = $1
-		   AND b.telegram_chat_id IS NOT NULL
-		   AND b.opt_in = true
-	`, companyID)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-
-	var all []TelegramContact
-	for rows.Next() {
-		var (
-			chatID   *int64
-			phone    string
-			name     string
-			optIn    bool
-			username string
-		)
-		if err := rows.Scan(&chatID, &phone, &name, &optIn, &username); err != nil {
-			return nil, nil, err
-		}
-		if chatID == nil {
-			continue
-		}
-		all = append(all, TelegramContact{ChatID: *chatID, Phone: phone, Name: name, OptIn: optIn})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-
-	sendable, suppressed := SendableTelegramContacts(all)
-	return sendable, suppressed, nil
-}
-
-// UnreachableTelegramCount counts contacts who cannot be messaged on Telegram.
-func (c *SupabaseClient) UnreachableTelegramCount(ctx context.Context, companyID string) (unlinked, notOptedIn int, err error) {
-	err = c.pool.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE telegram_chat_id IS NULL),
-		       count(*) FILTER (WHERE telegram_chat_id IS NOT NULL AND NOT telegram_opt_in)
-		  FROM buyers WHERE company_id = $1
-	`, companyID).Scan(&unlinked, &notOptedIn)
-	return unlinked, notOptedIn, err
 }

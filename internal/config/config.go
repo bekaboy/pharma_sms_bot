@@ -26,13 +26,6 @@ type Config struct {
 	HTTPSMSAPIKey         string `mapstructure:"HTTPSMS_API_KEY"`
 	HTTPSMSAPIURL         string `mapstructure:"HTTPSMS_API_URL"`
 	HTTPSMSFrom           string `mapstructure:"HTTPSMS_FROM"`
-	PromoterIDs           string `mapstructure:"PROMOTER_TELEGRAM_IDS"`
-	// Outbound SMS pacing. Defaults are applied when unset.
-	QueuePerSecond  int `mapstructure:"SMS_QUEUE_PER_SECOND"`
-	QueuePauseEvery int `mapstructure:"SMS_QUEUE_PAUSE_EVERY"`
-	QueuePauseSecs  int `mapstructure:"SMS_QUEUE_PAUSE_SECONDS"`
-	DailyMax        int `mapstructure:"SMS_DAILY_MAX"`
-	QueueWorkers    int `mapstructure:"SMS_QUEUE_WORKERS"`
 	// TelegramDailyMax caps outbound direct messages per UTC day. The pacer
 	// stops a burst; this stops a run. A default is set because zero means
 	// unlimited, and an accidental zero would put the account at risk.
@@ -52,7 +45,7 @@ type Config struct {
 	// ChannelPostingEnabled gates the /channel surface until the bot has been
 	// added to a channel as an administrator and the post path has been tested.
 	ChannelPostingEnabled bool `mapstructure:"CHANNEL_POSTING_ENABLED"`
-	// SenderOrgID is the organisation that owns campaigns and channel posts.
+	// SenderOrgID is the organisation that owns channel posts.
 	// Empty falls back to the oldest active organisation, which is the single
 	// operator-owned organisation on a fresh install.
 	SenderOrgID string `mapstructure:"SENDER_ORG_ID"`
@@ -107,7 +100,6 @@ func Load() (*Config, error) {
 		"HTTPSMS_API_KEY",
 		"HTTPSMS_API_URL",
 		"HTTPSMS_FROM",
-		"PROMOTER_TELEGRAM_IDS",
 		"ADMIN_TELEGRAM_IDS",
 		"R2_ACCOUNT_ID",
 		"R2_ACCESS_KEY_ID",
@@ -145,19 +137,9 @@ func Load() (*Config, error) {
 	v.SetDefault("PORT_WEB", 9060)
 	v.SetDefault("HOST_BOT", "127.0.0.1")
 	v.SetDefault("HTTPSMS_FROM", "")
-	v.SetDefault("PROMOTER_TELEGRAM_IDS", "")
 	v.SetDefault("ADMIN_TELEGRAM_IDS", "")
 	v.SetDefault("EVENTS_QUEUE_USER_ID", "system-user-id")
 
-	// Outbound SMS pacing. These must have real defaults: with empty values the
-	// sender fell back internally to 2/sec but SMS_DAILY_MAX defaulted to 0,
-	// which means *unlimited* -- a runaway retry could burn a month's allowance
-	// in one run.
-	v.SetDefault("SMS_QUEUE_PER_SECOND", 2)
-	v.SetDefault("SMS_QUEUE_PAUSE_EVERY", 50)
-	v.SetDefault("SMS_QUEUE_PAUSE_SECONDS", 5)
-	v.SetDefault("SMS_DAILY_MAX", 5000)
-	v.SetDefault("SMS_QUEUE_WORKERS", 1)
 	v.SetDefault("TELEGRAM_DAILY_MAX", 3000)
 	v.SetDefault("TELEGRAM_BOT_USERNAME", "")
 	v.SetDefault("TELEGRAM_INVITE_COOLDOWN_DAYS", 30)
@@ -222,9 +204,6 @@ func (c *Config) InviteCooldown() time.Duration {
 	return time.Duration(days) * 24 * time.Hour
 }
 
-// PromoterAllowlist returns the Telegram user IDs permitted to run promoter
-// commands. An empty result means nobody is allowed: promoter commands can send
-// SMS to every customer, so access must be granted explicitly.
 // AdminChatIDs returns the operator Telegram ids used for unsolicited
 // notifications. Ordering is irrelevant; invalid entries are ignored the same
 // way the authorizer ignores them.
@@ -240,20 +219,6 @@ func (c *Config) AdminChatIDs() []int64 {
 		}
 	}
 	return ids
-}
-
-func (c *Config) PromoterAllowlist() map[int64]bool {
-	allowed := make(map[int64]bool)
-	for _, part := range strings.Split(c.PromoterIDs, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
-			allowed[id] = true
-		}
-	}
-	return allowed
 }
 
 // resolveEnvFile picks the .env to read. The previous version hardcoded

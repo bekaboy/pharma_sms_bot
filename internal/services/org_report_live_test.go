@@ -8,27 +8,11 @@ import (
 	"time"
 )
 
-func TestOrgReportCountsLedgerAndActivity(t *testing.T) {
+func TestOrgReportCountsActivity(t *testing.T) {
 	c := liveClient(t)
 	ctx := context.Background()
 	companyID := createLiveCompany(t, c, "zz-org-report")
 	suffix := time.Now().UnixNano()
-
-	var campaignID string
-	if err := c.Pool().QueryRow(ctx, `
-		INSERT INTO campaigns (company_id, recipient_count, status)
-		VALUES ($1, 4, 'completed') RETURNING id
-	`, companyID).Scan(&campaignID); err != nil {
-		t.Fatalf("create campaign: %v", err)
-	}
-	for i, status := range []string{MsgDelivered, MsgFailed, MsgPending, MsgSending} {
-		if _, err := c.Pool().Exec(ctx, `
-			INSERT INTO campaign_messages (campaign_id, phone_number, status)
-			VALUES ($1, $2, $3)
-		`, campaignID, fmt.Sprintf("+25197%07d", (suffix+int64(i))%10000000), status); err != nil {
-			t.Fatalf("message %d: %v", i, err)
-		}
-	}
 
 	for _, eventType := range []string{EventQuoteRequested, EventReplyReceived, EventConsentWithdrawn} {
 		if _, err := c.RecordCustomerEvent(ctx, CustomerEvent{
@@ -62,11 +46,6 @@ func TestOrgReportCountsLedgerAndActivity(t *testing.T) {
 	report, err := c.OrgReportFor(ctx, companyID, "7", time.Now())
 	if err != nil {
 		t.Fatalf("org report: %v", err)
-	}
-	if report.Campaigns != 1 || report.Progress.Total != 4 ||
-		report.Progress.Delivered != 1 || report.Progress.Failed != 1 ||
-		report.Progress.Pending != 1 || report.OtherDeliveries() != 1 {
-		t.Fatalf("delivery = %+v, campaigns=%d", report.Progress, report.Campaigns)
 	}
 	if report.Leads != 1 || report.Replies != 1 || report.OptOuts != 1 {
 		t.Fatalf("engagement leads=%d replies=%d optouts=%d", report.Leads, report.Replies, report.OptOuts)

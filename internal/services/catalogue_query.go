@@ -169,17 +169,15 @@ func (c *SupabaseClient) GetCompanyByShortID(ctx context.Context, shortID string
 
 // OrgStats is the system-wide summary for the dashboard.
 //
-// It replaces a loop over every organisation that called ListMedicines and
-// CountBuyers in turn, which meant loading every medicine in the entire system
-// purely to count them.
+// It replaces a loop over every organisation that loaded its medicines and
+// contacts in turn, which meant reading every row in the system purely to
+// count them.
 type OrgStats struct {
 	Companies       int
 	CompaniesActive int
 	Medicines       int
 	Contacts        int
 	Licenses        int
-	Campaigns       int
-	Delivered       int
 	MissingImage    int
 }
 
@@ -193,11 +191,9 @@ func (c *SupabaseClient) GetOrgStats(ctx context.Context) (*OrgStats, error) {
 		  (SELECT count(*) FROM medicines),
 		  (SELECT count(*) FROM buyers WHERE opt_in),
 		  (SELECT count(*) FROM media WHERE kind IN ('license','certificate')),
-		  (SELECT count(*) FROM campaigns),
-		  (SELECT count(*) FROM campaign_messages WHERE status = 'delivered'),
 		  (SELECT count(*) FROM medicines WHERE image_media_id IS NULL)
 	`).Scan(&s.Companies, &s.CompaniesActive, &s.Medicines,
-		&s.Contacts, &s.Licenses, &s.Campaigns, &s.Delivered, &s.MissingImage)
+		&s.Contacts, &s.Licenses, &s.MissingImage)
 	if err != nil {
 		return nil, err
 	}

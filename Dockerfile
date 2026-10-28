@@ -37,8 +37,8 @@ COPY --chown=bot:bot --chmod=755 Caddyfile entrypoint.sh /home/bot/
 
 EXPOSE 10000
 
-# Go resolves the zone database through the system one; without this the
-# campaign quiet-hours logic and log timestamps drift.
+# Go resolves the zone database through the system one; without this report
+# range boundaries and log timestamps drift.
 ENV ZONEINFO=/usr/share/zoneinfo
 
 ENTRYPOINT ["/home/bot/entrypoint.sh"]

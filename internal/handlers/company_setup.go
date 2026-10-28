@@ -452,7 +452,7 @@ func (h *AdminHandler) handleOrgSetupSkipCallback(c tb.Context, data string) err
 }
 
 // finishCompanySetup clears the session and shows what was recorded, so a
-// mistake is visible immediately instead of being discovered by /licenses.
+// mistake is visible immediately instead of being discovered by /licences.
 func (h *AdminHandler) finishCompanySetup(c tb.Context, ctx context.Context, userID int64, companyID, orgShort, note string) error {
 	h.fsm.ClearState(ctx, userID)
 
@@ -608,8 +608,8 @@ func renderCompanyProfileSummary(p *services.CompanyProfile) string {
 		}
 		fmt.Fprintf(&b, "%s: %s\n", r.label, v)
 	}
-	fmt.Fprintf(&b, "\nProducts: %d · Contacts: %d · Campaigns: %d",
-		p.ProductCount, p.ContactCount, p.CampaignCount)
+	fmt.Fprintf(&b, "\nProducts: %d · Contacts: %d",
+		p.ProductCount, p.ContactCount)
 	return b.String()
 }
 

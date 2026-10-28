@@ -312,8 +312,7 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 // DeleteProduct removes a product, scoped to its organisation.
 //
 // Hard delete rather than soft: a catalogue row is bulk-imported and bulk
-// corrected, so an operator needs to be able to clear a mistake immediately, and
-// the campaign_messages ledger keeps the delivery history independently.
+// corrected, so an operator needs to be able to clear a mistake immediately.
 func (c *SupabaseClient) DeleteProduct(ctx context.Context, companyID, productID string, byAdmin int64) error {
 	tag, err := c.pool.Exec(ctx,
 		`DELETE FROM medicines WHERE company_id = $1 AND id = $2`, companyID, productID)

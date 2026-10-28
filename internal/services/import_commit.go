@@ -189,7 +189,7 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 //
 // opt_in is deliberately not taken from the file. A contact who replied STOP has
 // opted out; re-uploading a contact list whose opt_in column says "true" would
-// silently put them back into the next broadcast. Consent is only ever changed
+// silently put them back into the next send. Consent is only ever changed
 // by the contact, or by an explicit admin action, never by a file.
 func applyContactRow(ctx context.Context, tx txRunner, companyID string, row ImportRow) error {
 	if row.Action == ImportNew {

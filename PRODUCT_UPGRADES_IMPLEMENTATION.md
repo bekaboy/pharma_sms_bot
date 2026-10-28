@@ -54,7 +54,7 @@ Implement three admin-facing catalogue upgrades in the Telegram bot:
 - No changes to CSV/Excel template columns.
 - No automatic backfill of raw text for historical products.
 - No commit, push, or deployment without explicit authorization.
-- No changes to campaign composition, pricing logic, or billing.
+- No changes to product promotion workflow, pricing logic, or billing.
 
 ## 3. Locked decisions
 

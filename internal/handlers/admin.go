@@ -15,7 +15,7 @@ import (
 	tb "gopkg.in/telebot.v4"
 )
 
-// AdminHandler exposes organisation, staff and broadcast administration.
+// AdminHandler exposes organisation, product, import and channel administration.
 //
 // Every route is registered through Authorizer.GuardAdmin, so there is no way
 // to add an admin command that skips the check.
@@ -41,9 +41,6 @@ type AdminHandler struct {
 	// httpsms sends the importer invite by SMS. Optional: without it the link is
 	// still generated and can be forwarded by hand.
 	httpsms *services.HTTPSMSClient
-	// campaigns dispatches a promotion composed for the sender organisation.
-	// Optional: the composer reports that sending is unavailable.
-	campaigns *services.CampaignSender
 }
 
 // WithBuyerHandler lets the self-link flow continue straight into the
@@ -66,13 +63,6 @@ func (h *AdminHandler) handleImporterCallback(c tb.Context, data string) error {
 // catalogue, not the admin edit grid.
 func (h *AdminHandler) WithImporterHandler(i *ImporterHandler) *AdminHandler {
 	h.importer = i
-	return h
-}
-
-// WithCampaignSender lets the cross-organisation composer dispatch directly,
-// reusing the same pacing and routing as the legacy promoter.
-func (h *AdminHandler) WithCampaignSender(s *services.CampaignSender) *AdminHandler {
-	h.campaigns = s
 	return h
 }
 
@@ -103,10 +93,7 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/admin", g(h.handleDashboard))
 	h.bot.Handle("/submissions", g(h.handleSubmissions))
 	h.bot.Handle("/submission", g(h.handleSubmission))
-	h.bot.Handle("/templates", g(h.handleTemplates))
-	h.bot.Handle("/template-file", g(h.handleTemplateCommand))
-	h.bot.Handle("/template", g(h.handleTemplate))
-	h.bot.Handle("/hours", g(h.handleHours))
+	h.bot.Handle("/import/template", g(h.handleTemplateCommand))
 	h.bot.Handle("/help", g(h.handleHelp))
 	h.bot.Handle("/staff", g(h.handleStaff))
 	h.bot.Handle("/staff/add", g(h.handleStaffAdd))
@@ -116,7 +103,6 @@ func (h *AdminHandler) RegisterRoutes() {
 	// Registration is not a command: the bot must see the update when an admin
 	// adds it to a channel/group, and the handler itself checks the sender.
 	h.bot.Handle(tb.OnMyChatMember, h.handleMyChatMember)
-	h.bot.Handle("/promo", g(h.handlePromoCommand))
 	h.bot.Handle("/report", g(h.handleReportCommand))
 	h.bot.Handle("/importer", g(h.handleImporterCommand))
 	h.bot.Handle("/leads", g(h.handleLeads))
@@ -259,7 +245,7 @@ func (h *AdminHandler) handleSubmissions(c tb.Context) error {
 	}
 	sb.WriteString("\nApprove or reject:\n  /submission approve <id>\n  /submission reject <id> <reason>")
 
-	return c.Send(sb.String(), keyboards.RemoveKeyboard(), tb.ModeMarkdown)
+	return c.Send(sb.String(), keyboards.AdminMenu(), tb.ModeMarkdown)
 }
 
 func (h *AdminHandler) handleSubmission(c tb.Context) error {
@@ -299,75 +285,6 @@ func (h *AdminHandler) handleSubmission(c tb.Context) error {
 	return c.Send("❌ Rejected: " + reason)
 }
 
-// ===================== Templates =====================
-
-func (h *AdminHandler) handleTemplates(c tb.Context) error {
-	templates, err := h.supabase.ListAllTemplates(context.Background())
-	if err != nil {
-		return c.Send("Could not load templates.")
-	}
-	if len(templates) == 0 {
-		return c.Send("No templates yet.\nAdd one:\n  /template save <name> | <handlebars body>")
-	}
-
-	var sb strings.Builder
-	sb.WriteString("📝 *Templates*\n\n")
-	for _, t := range templates {
-		body := strings.ReplaceAll(strings.TrimSpace(t.Content), "\n", " ⏎ ")
-		if len(body) > 60 {
-			body = body[:60] + "…"
-		}
-		fmt.Fprintf(&sb, "• *%s*\n  %s\n", t.Name, body)
-	}
-	sb.WriteString("\n/save · /delete · /preview")
-	return c.Send(sb.String(), keyboards.RemoveKeyboard(), tb.ModeMarkdown)
-}
-
-// handleTemplate supports: save <name> | <body>, delete <name>, preview <name>
-func (h *AdminHandler) handleTemplate(c tb.Context) error {
-	a := args(c)
-	if len(a) == 0 {
-		return c.Send("Usage:\n  /template save <name> | <handlebars body>\n  /template delete <name>\n  /template preview <name>")
-	}
-
-	ctx := context.Background()
-	verb := strings.ToLower(a[0])
-
-	switch verb {
-	case "save", "add", "set":
-		raw := strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(c.Text()), "/template")), verb)
-		name, body, ok := strings.Cut(strings.TrimSpace(raw), "|")
-		if !ok {
-			return c.Send("Use: /template save <name> | <handlebars body>")
-		}
-		if err := h.supabase.UpsertTemplate(ctx, name, body, c.Sender().ID); err != nil {
-			return c.Send("Could not save: " + err.Error())
-		}
-		return c.Send(fmt.Sprintf("✅ Saved template *%s*", strings.TrimSpace(name)))
-
-	case "delete", "remove", "rm":
-		if len(a) < 2 {
-			return c.Send("Usage: /template delete <name>")
-		}
-		if err := h.supabase.DeleteTemplate(ctx, a[1], c.Sender().ID); err != nil {
-			return c.Send("Could not delete: " + err.Error())
-		}
-		return c.Send("🗑 Deleted.")
-
-	case "preview", "show":
-		if len(a) < 2 {
-			return c.Send("Usage: /template preview <name>")
-		}
-		t, err := h.supabase.GetTemplate(ctx, strings.TrimSpace(a[1]))
-		if err != nil || t == nil {
-			return c.Send("No template with that name.")
-		}
-		return c.Send(fmt.Sprintf("*%s*\n\n```\n%s\n```", t.Name, t.Content))
-	}
-
-	return c.Send("Unknown action. Use save, delete or preview.")
-}
-
 // ===================== Staff =====================
 
 func (h *AdminHandler) handleStaff(c tb.Context) error {
@@ -385,7 +302,7 @@ func (h *AdminHandler) handleStaff(c tb.Context) error {
 		inlineRow(markup, tb.Btn{Text: "➕ Add an admin", Data: "staff:new"})
 		inlineRow(markup, backRow()...)
 		return c.Send("👥 *No admins configured.*\n\n"+
-			"Add yourself so you can manage organisations and campaigns.",
+			"Add yourself so you can manage organisations and products.",
 			markup, tb.ModeMarkdown)
 	}
 
@@ -401,10 +318,52 @@ func (h *AdminHandler) handleStaff(c tb.Context) error {
 		} else {
 			fmt.Fprintf(&sb, "• Telegram `%d` — %s *(no name set)*\n", s.TelegramID, s.Role)
 		}
+		inlineRow(markup, tb.Btn{
+			Text: "⚙️ " + staffLabel(s),
+			Data: fmt.Sprintf("staff:view:%d", s.TelegramID),
+		})
 	}
 	inlineRow(markup, tb.Btn{Text: "➕ Add an admin", Data: "staff:new"})
 	inlineRow(markup, backRow()...)
 	return c.Send(sb.String(), markup, tb.ModeMarkdown)
+}
+
+// HandleStaffAddText consumes the Telegram id requested by the staff screen's
+// Add button. Without this state the prompt was a dead end: the next text fell
+// through to the owner handlers, which know nothing about admins.
+func (h *AdminHandler) HandleStaffAddText(c tb.Context, text string) error {
+	ctx := context.Background()
+	fields := strings.Fields(strings.TrimSpace(text))
+	if len(fields) == 0 {
+		return c.Send("Send a Telegram id, or `cancel`.", adminPromptKeyboard(""), tb.ModeMarkdown)
+	}
+	if strings.EqualFold(fields[0], "cancel") {
+		h.fsm.ClearState(ctx, c.Sender().ID)
+		return h.handleStaff(c)
+	}
+
+	ids := authz.ParseIDList(fields[0])
+	if len(ids) != 1 {
+		return c.Send("That is not a single valid Telegram user ID.", adminPromptKeyboard(""), tb.ModeMarkdown)
+	}
+
+	role := "admin"
+	if len(fields) > 1 {
+		role = strings.ToLower(fields[1])
+	}
+	if !staffRoleValid(role) {
+		return c.Send("Role must be `admin`, `operator`, or `viewer`.", adminPromptKeyboard(""), tb.ModeMarkdown)
+	}
+
+	if err := h.supabase.AddStaff(ctx, ids[0], role); err != nil {
+		return c.Send("❌ Could not add admin: "+err.Error(), adminPromptKeyboard(""), tb.ModeMarkdown)
+	}
+	h.fsm.ClearState(ctx, c.Sender().ID)
+	h.authz.Refresh(ctx)
+	if err := c.Send(fmt.Sprintf("✅ Added admin `%d` as *%s*.", ids[0], escapeMD(role)), tb.ModeMarkdown); err != nil {
+		return err
+	}
+	return h.handleStaff(c)
 }
 
 func (h *AdminHandler) handleStaffAdd(c tb.Context) error {
@@ -420,6 +379,9 @@ func (h *AdminHandler) handleStaffAdd(c tb.Context) error {
 	role := "admin"
 	if len(a) > 1 {
 		role = strings.ToLower(a[1])
+	}
+	if !staffRoleValid(role) {
+		return c.Send("Role must be admin, operator, or viewer.")
 	}
 
 	ctx := context.Background()
@@ -447,8 +409,8 @@ func (h *AdminHandler) handleStaffRemove(c tb.Context) error {
 	ctx := context.Background()
 	staff, _ := h.supabase.ListStaff(ctx)
 	for _, id := range ids {
-		if id == c.Sender().ID && len(staff) <= 1 {
-			return c.Send("You are the only admin. Add another before removing yourself.")
+		if lastAdminBlocked(staff, id, "") {
+			return c.Send("That is the last admin. Add another before removing this one.")
 		}
 	}
 
@@ -472,10 +434,19 @@ func (h *AdminHandler) handleStaffRole(c tb.Context) error {
 		return c.Send("Provide exactly one Telegram user ID.")
 	}
 
-	if err := h.supabase.SetStaffRole(context.Background(), ids[0], strings.ToLower(a[1])); err != nil {
+	role := strings.ToLower(a[1])
+	if !staffRoleValid(role) {
+		return c.Send("Role must be admin, operator, or viewer.")
+	}
+	ctx := context.Background()
+	staff, _ := h.supabase.ListStaff(ctx)
+	if lastAdminBlocked(staff, ids[0], role) {
+		return c.Send("That is the last admin. Add another before changing this role.")
+	}
+	if err := h.supabase.SetStaffRole(ctx, ids[0], role); err != nil {
 		return c.Send("Could not set role: " + err.Error())
 	}
-	h.authz.Refresh(context.Background())
+	h.authz.Refresh(ctx)
 
 	return c.Send("✅ Role updated.")
 }

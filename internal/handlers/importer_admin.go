@@ -28,8 +28,7 @@ func (h *AdminHandler) handleImporterCommand(c tb.Context) error {
 		return c.Send("Could not load importers.")
 	}
 	if len(importers) == 0 {
-		return c.Send("No importers yet. Register one or invite via an organisation card.",
-			promoCancelButton())
+		return c.Send("No importers yet. Register one or invite via an organisation card.")
 	}
 
 	markup := &tb.ReplyMarkup{}

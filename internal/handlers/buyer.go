@@ -207,7 +207,7 @@ func (h *BuyerHandler) setSMSConsent(c tb.Context, optIn bool) error {
 	if buyer == nil {
 		return nil
 	}
-	if _, err := h.supabase.SetBuyerOptIn(context.Background(), buyer.CompanyID, buyer.Phone, optIn); err != nil {
+	if err := h.supabase.SetBuyerOptIn(context.Background(), buyer.CompanyID, buyer.Phone, optIn); err != nil {
 		return c.Send("Could not update your settings. Please try again.")
 	}
 	log.Printf("opt-in: %s set to %t", buyer.Phone, optIn)
@@ -251,7 +251,7 @@ func (h *BuyerHandler) stop(c tb.Context) error {
 	}
 	ctx := context.Background()
 
-	cancelled, err := h.supabase.SetBuyerOptIn(ctx, buyer.CompanyID, buyer.Phone, false)
+	err := h.supabase.SetBuyerOptIn(ctx, buyer.CompanyID, buyer.Phone, false)
 	if err != nil && err != services.ErrNotFound {
 		return c.Send("Could not record your request. Please try again.")
 	}
@@ -267,11 +267,7 @@ func (h *BuyerHandler) stop(c tb.Context) error {
 		Body:      "stopped from Telegram",
 	})
 
-	msg := "🛑 You are unsubscribed.\n\nSend /resume whenever you want offers again."
-	if cancelled > 0 {
-		msg += fmt.Sprintf("\n\n%d queued message(s) were cancelled.", cancelled)
-	}
-	return c.Send(msg)
+	return c.Send("🛑 You are unsubscribed.\n\nSend /resume whenever you want offers again.")
 }
 
 func (h *BuyerHandler) handleResumeCommand(c tb.Context) error {
@@ -285,7 +281,7 @@ func (h *BuyerHandler) resume(c tb.Context) error {
 	}
 	ctx := context.Background()
 
-	if _, err := h.supabase.SetBuyerOptIn(ctx, buyer.CompanyID, buyer.Phone, true); err != nil && err != services.ErrNotFound {
+	if err := h.supabase.SetBuyerOptIn(ctx, buyer.CompanyID, buyer.Phone, true); err != nil && err != services.ErrNotFound {
 		return c.Send("Could not update your details. Please try again.")
 	}
 	if err := h.supabase.SetBuyerTelegramOptIn(ctx, buyer.CompanyID, buyer.Phone, true); err != nil && err != services.ErrNotFound {

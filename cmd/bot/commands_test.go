@@ -33,10 +33,54 @@ func TestMenuCommandsAreRegistered(t *testing.T) {
 //
 // A menu that mirrors every registered command buries the six that matter:
 // product/add, org/setup and the import steps are reached from a flow, and
-// listing them makes the operator read a wall of text to find /compose.
+// listing them makes the operator read a wall of text to find /import/apply.
 func TestMenuIsShortEnough(t *testing.T) {
 	if n := len(publicCommands()); n > 20 {
 		t.Errorf("the command menu has %d entries; keep it to the discoverable ones", n)
+	}
+}
+
+// TestCommandsAreRegisteredOnce catches the silent replacement telebot does
+// when two handlers claim the same command: the later registration wins and the
+// earlier one becomes dead code, which is exactly how the owner catalogue once
+// replaced the admin catalogue at /products.
+func TestCommandsAreRegisteredOnce(t *testing.T) {
+	dir := filepath.Join("..", "..", "internal", "handlers")
+	entries, err := parserDir(dir)
+	if err != nil {
+		t.Fatalf("list %s: %v", dir, err)
+	}
+	counts := map[string]int{}
+	fset := token.NewFileSet()
+	for _, name := range entries {
+		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Handle" {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			text := strings.Trim(lit.Value, "`\"")
+			if strings.HasPrefix(text, "/") {
+				counts[text]++
+			}
+			return true
+		})
+	}
+	for command, n := range counts {
+		if n > 1 {
+			t.Errorf("%s is registered %d times; telebot keeps only the last", command, n)
+		}
 	}
 }
 

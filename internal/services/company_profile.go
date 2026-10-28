@@ -37,7 +37,6 @@ type CompanyProfile struct {
 	PromotionsPaused bool
 	ProductCount     int
 	ContactCount     int
-	CampaignCount    int
 }
 
 // LoadCompanyProfile returns one organisation with its counts resolved in a
@@ -58,8 +57,7 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 		       co.license_media_id::text, co.logo_media_id::text, COALESCE(co.notes,''),
 		       COALESCE(co.profile_complete, false), COALESCE(co.promotions_paused, false),
 		       (SELECT count(*) FROM medicines m  WHERE m.company_id = co.id),
-		       (SELECT count(*) FROM buyers   b  WHERE b.company_id = co.id AND b.opt_in),
-		       (SELECT count(*) FROM campaigns ca WHERE ca.company_id = co.id)
+		       (SELECT count(*) FROM buyers   b  WHERE b.company_id = co.id AND b.opt_in)
 		  FROM companies co
 		 WHERE co.id = $1 AND co.deleted_at IS NULL
 	`, companyID).Scan(&p.ID, &p.Name, &p.TelegramChatID, &p.APIKey, &p.InviteCode, &p.CreatedAt,
@@ -67,7 +65,7 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 		&p.Location, &p.Address, &p.Phone, &p.Email, &p.Website, &p.Description,
 		&p.LicenseNumber, &p.LicenseType, &p.LicenseIssuedAt, &p.LicenseExpiresAt,
 		&p.LicenseMediaID, &p.LogoMediaID, &p.Notes, &p.ProfileComplete, &p.PromotionsPaused,
-		&p.ProductCount, &p.ContactCount, &p.CampaignCount)
+		&p.ProductCount, &p.ContactCount)
 	if errors.Is(err, errNoRowsSentinel) {
 		return nil, ErrNotFound
 	}
@@ -83,8 +81,8 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 const (
 	OrgTypeWholesale = "wholesale"
 	OrgTypeImport    = "import"
-	// OrgTypeDistributor is the operator's own organisation: it sends campaigns
-	// and supplies the catalogue its importers promote.
+	// OrgTypeDistributor is the operator's own organisation: it supplies the
+	// catalogue its importers promote.
 	OrgTypeDistributor = "distributor"
 )
 

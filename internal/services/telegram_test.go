@@ -228,7 +228,7 @@ func TestParseLeadCallbackRejectsMalformed(t *testing.T) {
 }
 
 // "Not interested" is a withdrawal of consent, not a note. Recording it as a
-// note would leave the contact in the next broadcast.
+// note would leave the contact eligible for the next send.
 func TestLeadEventTypeTreatsNotInterestedAsOptOut(t *testing.T) {
 	eventType, _, ok := LeadEventType(LeadNotInterested)
 	if !ok {
@@ -284,46 +284,6 @@ func TestTruncateCaptionKeepsValidUTF8(t *testing.T) {
 func TestTruncateCaptionShortInputUntouched(t *testing.T) {
 	if got := truncateCaption("  hello  "); got != "hello" {
 		t.Errorf("got %q, want %q", got, "hello")
-	}
-}
-
-func TestTelegramReachable(t *testing.T) {
-	if ok, _ := TelegramReachable(TelegramContact{ChatID: 123, OptIn: true}); !ok {
-		t.Error("a linked, opted-in contact should be reachable")
-	}
-
-	// The two reasons are reported apart because the remedies differ: the
-	// operator cannot consent on someone's behalf, and there is no way to fix an
-	// unlinked contact but to ask them.
-	if ok, reason := TelegramReachable(TelegramContact{OptIn: true}); ok || reason == "" {
-		t.Error("an unlinked contact should be unreachable, with a reason")
-	}
-	if ok, reason := TelegramReachable(TelegramContact{ChatID: 1, OptIn: false}); ok || reason == "" {
-		t.Error("a contact who has not opted in should be unreachable, with a reason")
-	}
-}
-
-func TestSendableTelegramContactsCountsSuppressions(t *testing.T) {
-	all := []TelegramContact{
-		{ChatID: 1, OptIn: true},
-		{ChatID: 2, OptIn: true},
-		{ChatID: 0, OptIn: true},  // unlinked
-		{ChatID: 3, OptIn: false}, // not opted in
-	}
-
-	sendable, suppressed := SendableTelegramContacts(all)
-	if len(sendable) != 2 {
-		t.Errorf("sendable = %d, want 2", len(sendable))
-	}
-	total := 0
-	for _, n := range suppressed {
-		total += n
-	}
-	if total != 2 {
-		t.Errorf("suppressed %d, want 2", total)
-	}
-	if len(suppressed) < 2 {
-		t.Errorf("the two reasons should be reported separately, got %v", suppressed)
 	}
 }
 

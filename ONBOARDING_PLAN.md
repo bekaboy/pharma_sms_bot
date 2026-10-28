@@ -1,7 +1,7 @@
 # Admin onboarding — implementation plan
 
 Turns the admin bot from a command list into a guided funnel:
-organisation → products → contacts → ready → campaign.
+organisation → products → contacts → ready.
 
 Every stage is skippable and resumable. The bot stays deployable and green
 after each stage, so a regression is always one stage away.
@@ -25,7 +25,7 @@ document today.
 ## Stage 2 — Button dashboard
 
 - Replace the `/admin` command list with an inline menu: New organisation,
-  Organisations, Import, Campaigns, Staff, Licences.
+  Organisations, Products, Imports, Reports, Staff, Channel and Licences.
 - Callback routing for each, reusing the existing handlers so the buttons and
   the commands cannot drift.
 
@@ -51,13 +51,11 @@ active organisation so later stages never ask which org again.
 Same shape as products: template or upload or skip. Reuses the staged import
 path, which already detects contact versus product files from the header.
 
-## Stage 7 — Ready review and campaign handoff
+## Stage 7 — Ready review
 
-Combined org + product + contact summary, then hand off to composing.
-
-Risk: the compose flow owns its own FSM state. Handing off must clear the
-onboarding state first, or a stale wizard state is inherited. Sequenced last
-for this reason.
+Combined org + product + contact summary, with a clear return to the admin
+dashboard. The review clears the onboarding state before leaving, so a stale
+wizard state cannot be inherited by the next flow.
 
 ## Stage 8 — Edit navigation
 
@@ -71,11 +69,11 @@ for this reason.
 4. Post-org choice
 5. Product loop
 6. Contacts stage
-7. Ready review and handoff
+7. Ready review
 8. Edit navigation
 
-Stages 1–6 carry no integration risk. Stage 7 is the only one that reaches
-across FSM states.
+Stages 1–6 carry no integration risk. Stage 7 is the only one that clears the
+onboarding state.
 
 ## Invariants
 

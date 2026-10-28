@@ -1,3 +1,5 @@
+> **Superseded:** The approved scope now lives in `ADMIN_UPGRADE_IMPLEMENTATION.md`. Campaign features and commands listed below are historical and have been removed.
+
 # Telegram Admin Bot Upgrade — Implementation Plan
 
 Canonical repo: `/home/paradox/sms platform/SMS/work/pharma_sms_bot`

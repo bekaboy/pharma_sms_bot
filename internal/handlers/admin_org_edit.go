@@ -467,17 +467,8 @@ func (h *AdminHandler) sendOrgLicence(c tb.Context, comp *services.Company) erro
 
 // confirmOrgDelete asks the one question that must not be assumed.
 func (h *AdminHandler) confirmOrgDelete(c tb.Context, comp *services.Company) error {
-	ctx := context.Background()
 	short := services.ShortID(comp.ID)
-	campaigns := 0
-	if profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID); err == nil {
-		campaigns = profile.CampaignCount
-	}
-
 	warning := "This removes the organisation, its products, contacts and licences."
-	if campaigns > 0 {
-		warning = fmt.Sprintf("This will also permanently delete %d campaign(s) and their delivery history.", campaigns)
-	}
 
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,

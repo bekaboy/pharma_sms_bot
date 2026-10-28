@@ -128,7 +128,7 @@ func (h *CompanyHandler) handleStart(c tb.Context) error {
 	// them. Without this, /start answered "you are not registered yet" to the
 	// person who manages every registration in the system.
 	if h.admin != nil && h.admin.authz.IsAdmin(context.Background(), c.Sender().ID) {
-		return h.admin.renderDashboard(c)
+		return h.admin.renderAdminEntry(c)
 	}
 
 	args := strings.Fields(c.Text())

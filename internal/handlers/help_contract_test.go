@@ -71,7 +71,7 @@ func TestHelpOnlyNamesRegisteredCommands(t *testing.T) {
 		t.Fatal("no commands found in the source; the scan is broken, not the help")
 	}
 
-	// Backticked tokens that start with a slash, e.g. `/hours <org> 9-21`.
+	// Backticked tokens that start with a slash, e.g. `/import <file>`.
 	token := regexp.MustCompile("`(/[a-z/]+)[^`]*`")
 	for _, match := range token.FindAllStringSubmatch(helpText, -1) {
 		command := match[1]
@@ -81,10 +81,10 @@ func TestHelpOnlyNamesRegisteredCommands(t *testing.T) {
 	}
 }
 
-func TestHelpMentionsTheSendingRules(t *testing.T) {
+func TestHelpMentionsTheOperationalGuarantees(t *testing.T) {
 	// These are the parts of the new behaviour the operator is expected to act
 	// on. If the help stops mentioning them, the features become invisible.
-	for _, want := range []string{"/hours", "/campaign", "STOP", "Unknown"} {
+	for _, want := range []string{"/licences", "/report", "/leads", "STOP", "Consent"} {
 		if !strings.Contains(helpText, want) {
 			t.Errorf("the help text no longer mentions %q", want)
 		}

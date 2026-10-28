@@ -130,9 +130,9 @@ func (c *SupabaseClient) ListPromoters(ctx context.Context) ([]Promoter, error) 
 	return out, rows.Err()
 }
 
-// FirstCompanyID returns the oldest active organisation, used as the campaign
-// and channel owner when SENDER_ORG_ID is not configured. A fresh install has
-// exactly one organisation, and it is the operator's own.
+// FirstCompanyID returns the oldest active organisation, used as the channel
+// owner when SENDER_ORG_ID is not configured. A fresh install has exactly one
+// organisation, and it is the operator's own.
 func (c *SupabaseClient) FirstCompanyID(ctx context.Context) (string, error) {
 	var id string
 	err := c.pool.QueryRow(ctx, `
@@ -151,7 +151,7 @@ func (c *SupabaseClient) FirstCompanyID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-// SenderCompanyID picks the campaign owner when SENDER_ORG_ID is unset: the
+// SenderCompanyID picks the channel owner when SENDER_ORG_ID is unset: the
 // non-wholesaler organisation with the most opted-in contacts. The oldest
 // organisation is a poor proxy on a real install, where the first row is often
 // a branch with no audience.
@@ -176,7 +176,7 @@ func (c *SupabaseClient) SenderCompanyID(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-// ValidSenderOrgType reports whether an organisation may own campaigns.
+// ValidSenderOrgType reports whether an organisation may own channel posts.
 // Wholesalers are recipients, and importers supply the products; the sending
 // side belongs to the operator (empty type on fresh installs) or a distributor.
 func ValidSenderOrgType(orgType string) bool {

@@ -29,7 +29,7 @@ func (h *AdminHandler) registerOrgRoutes(g tb.MiddlewareFunc) {
 	h.bot.Handle("/org/new", g(h.handleOrgNewCommand))
 	h.bot.Handle("/org/find", g(h.handleOrgFind))
 	h.bot.Handle("/org/setup", g(h.handleOrgSetupCommand))
-	h.bot.Handle("/licenses", g(h.handleLicenses))
+	h.bot.Handle("/licences", g(h.handleLicenses))
 }
 
 // handleOrgsPaged lists organisations with pagination and search.
@@ -324,7 +324,6 @@ func (h *AdminHandler) showOrgProfile(c tb.Context, comp *services.Company) erro
 
 	fmt.Fprintf(&sb, "\n📦 Products: *%d*\n", p.ProductCount)
 	fmt.Fprintf(&sb, "👥 Contacts: *%d*\n", p.ContactCount)
-	fmt.Fprintf(&sb, "📨 Campaigns: *%d*\n", p.CampaignCount)
 
 	short := services.ShortID(p.ID)
 	markup := &tb.ReplyMarkup{}
@@ -404,7 +403,7 @@ func licenceMenuMarkup() *tb.ReplyMarkup {
 
 func (h *AdminHandler) renderLicenceMenu(c tb.Context) error {
 	return Screen{
-		Text:   "📄 Licenses\n\nReview organisations with a licence document on file, or those still missing one.",
+		Text:   "📄 Licences\n\nReview organisations with a licence document on file, or those still missing one.",
 		Markup: licenceMenuMarkup(),
 	}.Send(c)
 }
@@ -445,7 +444,7 @@ func (h *AdminHandler) renderLicenceList(c tb.Context, offset int, hasLicense bo
 		if offset > 0 {
 			return h.renderLicenceList(c, 0, hasLicense)
 		}
-		return c.Send(empty, nextStepHint("↩ Licenses", dashLicences), tb.ModeMarkdown)
+		return c.Send(empty, nextStepHint("↩ Licences", dashLicences), tb.ModeMarkdown)
 	}
 
 	var sb strings.Builder
@@ -474,7 +473,7 @@ func (h *AdminHandler) renderLicenceList(c tb.Context, offset int, hasLicense bo
 	if len(nav) > 0 {
 		inlineRow(markup, nav...)
 	}
-	inlineRow(markup, tb.Btn{Text: "↩ Licenses", Data: dashLicences}, homeButton())
+	inlineRow(markup, tb.Btn{Text: "↩ Licences", Data: dashLicences}, homeButton())
 	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 

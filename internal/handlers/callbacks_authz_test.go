@@ -30,7 +30,6 @@ func TestAdminCallbacksRequireAdmin(t *testing.T) {
 		"orgskip:1",
 		"admcancel",
 		"pend:12",
-		"promo:start",
 		"rep:abc123",
 		"dash:report",
 		"dash:leads",
@@ -51,8 +50,10 @@ func TestAdminCallbacksRequireAdmin(t *testing.T) {
 		"orgp:abc123def456:view:0",
 		"orgp:abc123def456:paste",
 		"ps:0",
-		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
+		"rep:orgs:0", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
+		"staff:list", "staff:view:1", "staff:role:1",
+		"staff:setrole:1:admin", "staff:remove:1", "staff:rm:1",
 	}
 	for _, data := range adminOnly {
 		route, ok := h.routeFor(data)
@@ -67,20 +68,15 @@ func TestAdminCallbacksRequireAdmin(t *testing.T) {
 }
 
 // The recipient's own lead button must stay reachable: they are the one user
-// who is definitionally not an operator. Gating it would make campaigns dead on
-// arrival, which is worse than the risk it appears to close.
+// who is definitionally not an operator. Gating it would make the lead buttons
+// dead on arrival, which is worse than the risk it appears to close.
 func TestRecipientCallbacksStayOpen(t *testing.T) {
 	h := &CallbackHandler{admin: &AdminHandler{}}
 
 	for _, data := range []string{
 		services.CallbackLead + ":p1",
-		"company:c1",
-		"med:m1",
-		"tmpl:t1",
-		"confirm:compose:yes",
 		"own:list:0",
 		"own:new",
-		"med_done",
 		"cancel",
 	} {
 		route, ok := h.routeFor(data)

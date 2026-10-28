@@ -4,18 +4,15 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/httpsms/telegram-bot/internal/keyboards"
 	"github.com/httpsms/telegram-bot/internal/services"
 	tb "gopkg.in/telebot.v4"
 )
 
 // Reporting inbound replies back to the operator.
 //
-// A reply is the moment a campaign has actually reached someone. Without it
-// the operator sends a campaign into the void: there is no way to know a
-// pharmacy asked for a price, or that one opted out.
+// A reply is how the operator learns that a message reached someone: a
+// pharmacy asked for a price, or opted out.
 
 // InboundNotifier returns the callback the inbound server invokes for a reply.
 //
@@ -60,12 +57,6 @@ func (h *AdminHandler) InboundNotifier() func(services.InboundNotification) {
 		}
 
 		if n.OptedOut {
-			// What the STOP actually did, so the operator is not left wondering
-			// whether a campaign that is already running will keep texting this
-			// person. The queued messages are cancelled at the same moment.
-			if n.Cancelled > 0 {
-				fmt.Fprintf(&sb, "\n\n🛑 *%d queued message(s) cancelled.*", n.Cancelled)
-			}
 			sb.WriteString("\nNo further messages will be sent to this contact.")
 		}
 
@@ -99,27 +90,4 @@ func (h *AdminHandler) reporterChatID() int64 {
 		}
 	}
 	return 0
-}
-
-// ReportCampaignComplete notifies the operator that a background run finished.
-func (h *AdminHandler) ReportCampaignComplete(companyName, campaignID string, outcome *services.SendOutcome) {
-	if h.bot == nil || outcome == nil {
-		return
-	}
-	chatID := h.reporterChatID()
-	if chatID == 0 {
-		return
-	}
-
-	msg := fmt.Sprintf("✅ *Background dispatch finished*\n\nOrganisation: *%s*\nCampaign: `%s`\n"+
-		"Sent: *%d* · Failed: *%d* · Elapsed: %s",
-		companyName, campaignID, outcome.Sent, outcome.Failed, outcome.Elapsed.Round(time.Second))
-
-	if outcome.BudgetHit {
-		msg += "\n\n⏸ Paused at the daily budget; it resumes automatically."
-	} else if outcome.StoppedEarly {
-		msg += "\n\n⚠️ Stopped early. Unfinished recipients stay queued for the next run."
-	}
-
-	_, _ = h.bot.Send(&tb.Chat{ID: chatID}, msg, keyboards.RemoveKeyboard(), tb.ModeMarkdown)
 }

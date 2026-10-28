@@ -28,9 +28,9 @@ func (h *AdminHandler) handleChannelCommand(c tb.Context) error {
 	return h.renderChannelManager(c)
 }
 
-// senderCompany resolves the organisation that owns campaigns and channel
-// posts: SENDER_ORG_ID when set, otherwise the non-wholesaler with the largest
-// contact audience.
+// senderCompany resolves the organisation that owns channel posts:
+// SENDER_ORG_ID when set, otherwise the non-wholesaler with the largest contact
+// audience.
 func (h *AdminHandler) senderCompany(ctx context.Context) (string, error) {
 	if id := strings.TrimSpace(h.cfg.SenderOrgID); id != "" {
 		profile, err := h.supabase.LoadCompanyProfile(ctx, id)
@@ -38,7 +38,7 @@ func (h *AdminHandler) senderCompany(ctx context.Context) (string, error) {
 			return "", fmt.Errorf("SENDER_ORG_ID %s: %w", id, err)
 		}
 		if !services.ValidSenderOrgType(profile.OrgType) {
-			return "", fmt.Errorf("SENDER_ORG_ID %s has org_type %q; campaigns must be owned by the operator or a distributor", id, profile.OrgType)
+			return "", fmt.Errorf("SENDER_ORG_ID %s has org_type %q; channel posts must be owned by the operator or a distributor", id, profile.OrgType)
 		}
 		return id, nil
 	}
@@ -259,6 +259,26 @@ func (h *AdminHandler) toggleChannelTargetSelection(c tb.Context, rawChatID stri
 		return err
 	}
 	return h.renderChannelTargets(c)
+}
+
+func toggleCSV(csv, value string) string {
+	seen := false
+	out := []string{}
+	for _, part := range strings.Split(csv, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if part == value {
+			seen = true
+			continue
+		}
+		out = append(out, part)
+	}
+	if !seen {
+		out = append(out, value)
+	}
+	return strings.Join(out, ",")
 }
 
 func (h *AdminHandler) selectAllChannelTargets(c tb.Context, all bool) error {

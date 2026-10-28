@@ -474,7 +474,7 @@ func NewChannelPoster(supabase ChannelLedger, telegram ChannelSender) *ChannelPo
 }
 
 // Validate calls getChat so an unreachable target is caught before the operator
-// composes anything. It returns the chat title for the preview.
+// builds anything. It returns the chat title for the preview.
 func (p *ChannelPoster) Validate(ctx context.Context, chatID int64) (string, error) {
 	if p.telegram == nil {
 		return "", fmt.Errorf("telegram is not available")
@@ -483,7 +483,7 @@ func (p *ChannelPoster) Validate(ctx context.Context, chatID int64) (string, err
 }
 
 // Post sends a plain body and records the result. It is kept for compatibility
-// with the pre-rich-card composer.
+// with the pre-rich-card flow.
 func (p *ChannelPoster) Post(ctx context.Context, target ChannelTarget, medicineIDs []string,
 	body string, postedBy int64) (int, string, error) {
 	return p.PostCard(ctx, target, medicineIDs, ChannelCard{Text: body, Caption: body}, "", postedBy)

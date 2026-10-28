@@ -164,15 +164,15 @@ func (h *AdminHandler) handleTemplateHelpCallback(c tb.Context, data string) err
 	return c.Send(b.String(), markup)
 }
 
-// handleTemplateCommand backs `/template <products|contacts> [csv|xlsx]`, so the
-// templates are reachable without a button and are usable from a group.
+// handleTemplateCommand backs `/import/template [products|contacts] [csv|xlsx]`,
+// so the templates are reachable without a button and are usable from a group.
 func (h *AdminHandler) handleTemplateCommand(c tb.Context) error {
 	a := args(c)
 	kind := templateProducts
 	if len(a) > 0 {
 		parsed, ok := parseTemplateKind(a[0])
 		if !ok {
-			return c.Send("Usage: `/template <products|contacts> [csv|xlsx]`")
+			return c.Send("Usage: `/import/template [products|contacts] [csv|xlsx]`")
 		}
 		kind = parsed
 	}

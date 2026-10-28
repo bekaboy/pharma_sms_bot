@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/httpsms/telegram-bot/internal/keyboards"
@@ -15,7 +14,7 @@ import (
 //
 // A button on a promotional message is a signal: a pharmacy that taps "Request
 // quote" is telling the operator it wants to buy, which is the most valuable
-// thing a campaign can produce. Every tap is written to the contact's timeline
+// signal a message can produce. Every tap is written to the contact's timeline
 // and reported.
 
 // handleLeadCallback records a button tap and answers it.
@@ -52,15 +51,11 @@ func (h *AdminHandler) handleLeadCallback(c tb.Context, data string) error {
 	}
 
 	// "Not interested" is a consent withdrawal, not a note. Recording it as a
-	// note would leave the contact in the next broadcast, which is the opposite
-	// of what the tap meant.
+	// note would leave the contact opted in, which is the opposite of what the
+	// tap meant.
 	if action == services.LeadNotInterested {
-		stopped, err := h.supabase.SetBuyerOptIn(ctx, company.ID, phone, false)
-		if err != nil && err != services.ErrNotFound {
+		if err := h.supabase.SetBuyerOptIn(ctx, company.ID, phone, false); err != nil && err != services.ErrNotFound {
 			return c.Respond(&tb.CallbackResponse{Text: "Could not record", ShowAlert: true})
-		}
-		if stopped > 0 {
-			log.Printf("lead %s: not-interested cancelled %d queued message(s)", phone, stopped)
 		}
 	}
 

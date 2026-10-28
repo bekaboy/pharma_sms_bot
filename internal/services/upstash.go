@@ -132,45 +132,6 @@ func (c *UpstashClient) DeleteCache(ctx context.Context, key string) error {
 	return c.client.Del(ctx, key).Err()
 }
 
-// ===================== SMS Queue =====================
-
-type SMSMessage struct {
-	To       string `json:"to"`
-	Content  string `json:"content"`
-	Campaign string `json:"campaign_id,omitempty"`
-	Retries  int    `json:"retries"`
-}
-
-const smsQueueKey = "queue:sms"
-
-func (c *UpstashClient) EnqueueSMS(ctx context.Context, msg *SMSMessage) error {
-	data, err := json.Marshal(msg)
-	if err != nil {
-		return err
-	}
-	return c.client.LPush(ctx, smsQueueKey, data).Err()
-}
-
-func (c *UpstashClient) DequeueSMS(ctx context.Context) (*SMSMessage, error) {
-	data, err := c.client.RPop(ctx, smsQueueKey).Bytes()
-	if err == redis.Nil {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	var msg SMSMessage
-	if err := json.Unmarshal(data, &msg); err != nil {
-		return nil, err
-	}
-	return &msg, nil
-}
-
-func (c *UpstashClient) QueueLength(ctx context.Context) (int64, error) {
-	return c.client.LLen(ctx, smsQueueKey).Result()
-}
-
 // ===================== Webhook Tracking =====================
 
 func (c *UpstashClient) SetWebhookPending(ctx context.Context, updateID int, timeout time.Duration) error {
@@ -195,7 +156,7 @@ func (c *UpstashClient) MarkWebhookProcessed(ctx context.Context, updateID int) 
 // looking at.
 //
 // It is deliberately separate from the FSM: the FSM drives multi-step text flows
-// and a stale "compose_..." state must not make a bare photo upload ambiguous.
+// and a stale flow state must not make a bare photo upload ambiguous.
 // A short TTL matches the FSM's, and clearing it on a flow change is not needed
 // because it is only ever read by an upload.
 

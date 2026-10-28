@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -104,7 +105,7 @@ func LeadActions(phone string) []TelegramAction {
 //
 // "Not interested" records a consent withdrawal rather than a note: a contact
 // saying they are not interested is withdrawing consent, and treating it as
-// merely a note would leave them in the next broadcast.
+// merely a note would leave them opted in for the next send.
 func LeadEventType(action string) (eventType, label string, ok bool) {
 	switch action {
 	case LeadQuote:
@@ -118,11 +119,14 @@ func LeadEventType(action string) (eventType, label string, ok bool) {
 	}
 }
 
+// ErrDailyBudgetExhausted means the day's direct-message allowance is spent.
+var ErrDailyBudgetExhausted = errors.New("telegram daily message budget exhausted")
+
 // TelegramSender delivers direct messages.
 type TelegramSender struct {
 	bot   *tb.Bot
 	pacer *DMPacer
-	// dryRun stops the sender actually dispatching, so a campaign can be
+	// dryRun stops the sender actually dispatching, so a direct message can be
 	// previewed through the same code path it will later run.
 	dryRun bool
 }
@@ -215,51 +219,6 @@ func truncateCaption(caption string) string {
 	return truncateUTF8(caption, telegramCaptionLimit)
 }
 
-// TelegramContact is a recipient for a Telegram campaign.
-type TelegramContact struct {
-	ChatID    int64
-	Phone     string
-	Name      string
-	OptIn     bool
-	PhotoURL  string
-	Caption   string
-	RequestID string
-}
-
-// TelegramReachable reports whether a contact can be messaged.
-//
-// Three separate reasons, and they are reported apart because the remedies
-// differ: no chat id means the contact has not linked Telegram, consent is a
-// separate question from reachability, and a blocked bot cannot be fixed by the
-// operator trying harder.
-func TelegramReachable(c TelegramContact) (bool, string) {
-	if c.ChatID == 0 {
-		return false, "the contact has not linked Telegram"
-	}
-	if !c.OptIn {
-		return false, "the contact has not opted in to Telegram"
-	}
-	return true, ""
-}
-
-// SendableTelegramContacts filters a recipient list down to those that can
-// actually be messaged, reporting why each was dropped.
-//
-// A campaign that quietly skips half its recipients is indistinguishable from
-// one that reached them and got no response, so the suppression reasons are
-// counted rather than discarded.
-func SendableTelegramContacts(contacts []TelegramContact) (sendable []TelegramContact, suppressed map[string]int) {
-	suppressed = map[string]int{}
-	for _, c := range contacts {
-		if ok, reason := TelegramReachable(c); !ok {
-			suppressed[reason]++
-			continue
-		}
-		sendable = append(sendable, c)
-	}
-	return sendable, suppressed
-}
-
 // selfLinkPrefix marks a self-link payload.
 const selfLinkPrefix = "b_"
 
@@ -324,7 +283,7 @@ func looksLikePhone(s string) bool {
 }
 
 // ChannelTitle resolves a channel's title through getChat. It is the boot and
-// compose-time check that the bot can see the channel; a numeric id alone
+// boot-time check that the bot can see the channel; a numeric id alone
 // proves nothing.
 func (s *TelegramSender) ChannelTitle(ctx context.Context, chatID int64) (string, error) {
 	if chatID == 0 {
@@ -344,8 +303,8 @@ func (s *TelegramSender) ChannelTitle(ctx context.Context, chatID int64) (string
 }
 
 // SendChannelPost publishes one plain message to a channel and returns its id.
-// It deliberately bypasses the DM pacer: a channel post is one message, not a
-// broadcast, and spending the day's DM budget on it would be wrong.
+// It deliberately bypasses the DM pacer: a channel post is one message, and
+// spending the day's direct-message budget on it would be wrong.
 func (s *TelegramSender) SendChannelPost(ctx context.Context, chatID int64, body string) (int, error) {
 	return s.SendChannelCard(ctx, chatID, ChannelCard{Text: body, Caption: body}, 0)
 }

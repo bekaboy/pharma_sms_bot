@@ -26,19 +26,6 @@ func TestReportRangeOptionsAndSince(t *testing.T) {
 	}
 }
 
-func TestOrgReportOtherDeliveries(t *testing.T) {
-	r := &OrgReport{Progress: CampaignProgress{
-		Total: 10, Pending: 2, Sent: 3, Delivered: 4, Failed: 1, Unknown: 0,
-	}}
-	if got := r.OtherDeliveries(); got != 0 {
-		t.Errorf("other deliveries = %d, want 0", got)
-	}
-	r.Progress.Total = 12
-	if got := r.OtherDeliveries(); got != 2 {
-		t.Errorf("other deliveries = %d, want 2", got)
-	}
-}
-
 func TestOrgReportCSV(t *testing.T) {
 	since := time.Date(2026, time.October, 18, 0, 0, 0, 0, time.UTC)
 	r := &OrgReport{
@@ -47,11 +34,7 @@ func TestOrgReportCSV(t *testing.T) {
 		Status:      "active",
 		Range:       ReportRange{Key: "7", Label: "Last 7 days", Days: 7},
 		Since:       &since,
-		Campaigns:   2,
-		Progress: CampaignProgress{
-			Total: 10, Pending: 1, Sent: 2, Delivered: 6, Failed: 1, Unknown: 0,
-		},
-		Leads: 3, Replies: 2, OptOuts: 1, Licences: 1, ChannelPosts: 4,
+		Leads:       3, Replies: 2, OptOuts: 1, Licences: 1, ChannelPosts: 4,
 	}
 	data, err := OrgReportCSV(r)
 	if err != nil {
@@ -73,7 +56,7 @@ func TestOrgReportCSV(t *testing.T) {
 	if got := rows[1][4]; got != "2026-10-18" {
 		t.Errorf("since = %q", got)
 	}
-	if got := rows[1][12]; got != "0" {
-		t.Errorf("other statuses = %q", got)
+	if got := rows[1][5]; got != "3" {
+		t.Errorf("leads = %q", got)
 	}
 }

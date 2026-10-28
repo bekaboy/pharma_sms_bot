@@ -251,7 +251,7 @@ func (h *AdminHandler) handleImportApply(c tb.Context) error {
 		"✅ *Import applied*\n\n🆕 Added: *%d*\n✏️ Updated: *%d*\n⚪ Unchanged: *%d*\n\n"+
 			"Batch `%s` can be undone with `/import/rollback %s`.",
 		result.Added, result.Updated, result.Unchanged,
-		services.ShortID(batchID), services.ShortID(batchID)))
+		batchID, batchID))
 }
 
 func (h *AdminHandler) handleImportDiscard(c tb.Context) error {
@@ -300,9 +300,9 @@ func (h *AdminHandler) batchFromArgs(c tb.Context) (string, error) {
 	if len(a) == 0 {
 		return "", errors.New("no batch id")
 	}
-	// The batch id is a uuid, so a short id is not a lookup key; the batch id
-	// itself is used. Accepting a prefix would need a resolution step that is
-	// not worth it for a command the operator just ran.
+	// The batch id is a uuid. Commands show the full value because a short id
+	// is not a lookup key, and handing the operator an id the next command
+	// cannot use is worse than showing a long one.
 	return strings.TrimSpace(a[0]), nil
 }
 
@@ -348,7 +348,7 @@ func (h *AdminHandler) handleImportCallback(c tb.Context, data string) error {
 			"✅ *Import applied*\n\n🆕 Added: *%d*\n✏️ Updated: *%d*\n⚪ Unchanged: *%d*\n\n"+
 				"Batch `%s` can be undone with `/import/rollback %s`.",
 			result.Added, result.Updated, result.Unchanged,
-			services.ShortID(batchID), services.ShortID(batchID)))
+			batchID, batchID))
 
 	case "discard":
 		// Two-step: applying is deliberate, but so is throwing away a staged

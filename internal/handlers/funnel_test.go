@@ -15,7 +15,7 @@ func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
 	h := &CallbackHandler{admin: &AdminHandler{}}
 
 	payloads := []string{
-		dashNewOrg, dashOrgs, dashImport, dashCampaign, dashStaff,
+		dashNewOrg, dashOrgs, dashImport, dashStaff,
 		dashLicences, dashTemplate, dashResume,
 		dashNewProduct, dashProductSearch,
 		dashLicenceView, dashLicenceMissing,
@@ -27,13 +27,13 @@ func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
 		"prodreview:edit:identity", "prodreview:edit:commercial",
 		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0", "org:abc123def456:licup",
-		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
+		"rep:orgs:0", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
 
 		"choice:tpl:products", "choice:tpl:contacts",
 		"choice:upload:products", "choice:upload:contacts",
 		"choice:manual:abc123def456",
-		"choice:contacts:", "choice:review:", "choice:campaign:",
+		"choice:contacts:", "choice:review:",
 		"choice:edit:", "choice:finish:",
 
 		"tpl:products:csv", "tpl:products:xlsx",
@@ -61,7 +61,7 @@ func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
 // by the API at send time, so the button silently never appears.
 func TestCallbackPayloadsFitTelegramLimit(t *testing.T) {
 	payloads := []string{
-		dashNewOrg, dashOrgs, dashImport, dashCampaign, dashStaff,
+		dashNewOrg, dashOrgs, dashImport, dashStaff,
 		dashLicences, dashTemplate, dashResume,
 		dashNewProduct, dashProductSearch,
 		dashLicenceView, dashLicenceMissing,
@@ -73,7 +73,7 @@ func TestCallbackPayloadsFitTelegramLimit(t *testing.T) {
 		"prodreview:edit:identity", "prodreview:edit:commercial",
 		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0",
-		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
+		"rep:orgs:0", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
 		"choice:tpl:products", "choice:upload:contacts",
 		"choice:manual:abc123def456", "choice:contacts:", "choice:review:",
@@ -205,7 +205,7 @@ func TestNavCallbackPayloadsRoute(t *testing.T) {
 	h := &CallbackHandler{admin: &AdminHandler{}}
 	for _, p := range []string{
 		"dash:home", "dash:neworg", "dash:orgs", "dash:import",
-		"dash:campaign", "dash:staff", "dash:licences", "dash:template",
+		"dash:staff", "dash:licences", "dash:template",
 		"dash:resume", "dash:newproduct", "dash:productsearch",
 		"dash:lic:view", "dash:lic:missing",
 		"np:0", "npo:abc123def456", "prodcancel:abc123def456", "ps:0",
@@ -216,10 +216,9 @@ func TestNavCallbackPayloadsRoute(t *testing.T) {
 		"prodreview:edit:identity", "prodreview:edit:commercial",
 		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0",
-		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
+		"rep:orgs:0", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
 		"staff:new",
-		"camp:abc123def456",
 		"orgs:search", "orgs:new",
 	} {
 		route, ok := h.routeFor(p)

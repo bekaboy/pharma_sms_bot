@@ -142,7 +142,7 @@ func TestWebhookSecretIsNotRequired(t *testing.T) {
 
 // Zero means "use the default", negative means "never invite". A bare
 // multiplication would turn the zero value into no cooldown at all and invite
-// the same contact on every campaign.
+// the same contact on every send.
 func TestInviteCooldownDefaultsAndDisable(t *testing.T) {
 	cases := []struct {
 		days int

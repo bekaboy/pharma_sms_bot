@@ -108,7 +108,7 @@ func renderTemplate(format TemplateFormat, base string, cols []TemplateColumn, e
 // is parsed as a price, a phone number and a date, and every one of them is
 // rejected. The operator who filled the file in as instructed would still be
 // unable to import it. The column reference lives in the chat instead, via
-// /template-file and the template-help button.
+// /import/template and the template-help button.
 func renderCSV(cols []TemplateColumn, examples [][]string) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)

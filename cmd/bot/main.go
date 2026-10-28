@@ -161,8 +161,8 @@ func main() {
 
 	// Telegram redelivers any update it does not get a 2xx for within about 60
 	// seconds. The send path used to run inside the webhook handler, so a long
-	// campaign held the request open far past that window and the redelivery
-	// started a second identical campaign to the same recipients.
+	// operation held the request open far past that window and the redelivery
+	// ran it a second time.
 	//
 	// Claiming the update id here, before any handler runs, makes a redelivery
 	// a no-op. The claim is recorded even when the handler subsequently fails,
@@ -218,21 +218,21 @@ func main() {
 		}
 	}
 
-	// Validate the sender organisation once. A stale id would otherwise fail
-	// only when an operator reached the last step of the composer.
+	// Validate the channel-owning organisation once. A stale id would otherwise
+	// fail only when an operator tried to post.
 	if id := strings.TrimSpace(cfg.SenderOrgID); id != "" {
 		if profile, err := supabase.LoadCompanyProfile(context.Background(), id); err != nil {
 			log.Printf("WARNING: SENDER_ORG_ID %s cannot be loaded: %v", id, err)
 		} else if !services.ValidSenderOrgType(profile.OrgType) {
-			log.Printf("WARNING: SENDER_ORG_ID %s has org_type %q; campaigns must be owned by the operator or a distributor", id, profile.OrgType)
+			log.Printf("WARNING: SENDER_ORG_ID %s has org_type %q; channel posts must be owned by the operator or a distributor", id, profile.OrgType)
 		} else {
-			log.Printf("sender organisation: %s (%s)", profile.Name, id)
+			log.Printf("channel organisation: %s (%s)", profile.Name, id)
 		}
 	}
 
 	// File storage for licences and product photos. A failure here is not fatal:
-	// the catalogue, campaigns and contact lists all work without it, so the
-	// bot starts and simply refuses uploads with a clear message.
+	// the catalogue, imports and contact lists all work without it, so the bot
+	// starts and simply refuses uploads with a clear message.
 	var r2 *services.R2Client
 	if r2Client, err := services.NewR2Client(cfg.R2AccountID, cfg.R2AccessKey,
 		cfg.R2SecretKey, cfg.R2Bucket, cfg.R2Endpoint, cfg.R2PublicURL); err != nil {
@@ -243,7 +243,6 @@ func main() {
 
 	// Register handlers
 	companyHandler := handlers.NewCompanyHandler(bot, supabase, fsmManager, r2)
-	promoterHandler := handlers.NewPromoterHandler(bot, supabase, fsmManager, httpsms, cfg.PromoterAllowlist(), *cfg, telegramSender, r2)
 	// The wholesaler side is registered before /start's owner so both flows can
 	// reuse it: the company handler routes a linked buyer on /start, and the
 	// self-link flow continues into the same menu.
@@ -252,17 +251,15 @@ func main() {
 
 	companyHandler.RegisterRoutes()
 	companyHandler.WithBuyerHandler(buyerHandler)
-	promoterHandler.RegisterRoutes()
 
-	// Single owner for free text, dispatched on the active FSM state so both
-	// company and promoter flows receive it.
+	// Single owner for free text, dispatched on the active FSM state.
 	// Owner self-registration: /register creates a pending org bound to the owner.
 	registrationHandler := handlers.NewRegistrationHandler(bot, supabase, fsmManager)
 	registrationHandler.RegisterRoutes()
 
 	// Built before the text router, which dispatches into the admin builders
-	// (the guided company setup and product builder) as well as the company and
-	// promoter flows.
+	// (the guided company setup and product builder) as well as the company
+	// flow.
 	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender, httpsms)
 	adminHandler.RegisterRoutes()
 	adminHandler.WithBuyerHandler(buyerHandler)
@@ -271,16 +268,9 @@ func main() {
 	importerHandler := handlers.NewImporterHandler(bot, supabase, adminHandler).
 		WithEnabled(cfg.ImporterSelfServiceEnabled)
 	adminHandler.WithImporterHandler(importerHandler)
-	// The cross-organisation composer dispatches through the same sender as the
-	// legacy /compose flow, so pacing and channel routing cannot diverge.
-	adminHandler.WithCampaignSender(promoterHandler.Sender())
 	companyHandler.WithImporterHandler(importerHandler)
-	// The promoter menu predates the dashboard, and Telegram keeps a reply
-	// keyboard on screen until it is removed. Operators tapping the old buttons
-	// are redirected to the dashboard rather than into a campaign flow.
-	promoterHandler.WithAdminHandler(adminHandler)
 
-	textRouter := handlers.NewTextRouter(bot, companyHandler, promoterHandler, registrationHandler, adminHandler, fsmManager)
+	textRouter := handlers.NewTextRouter(bot, companyHandler, registrationHandler, adminHandler, fsmManager)
 	textRouter.Register()
 	// Bulk catalogue and contact uploads are staged and previewed rather than
 	// applied straight through.
@@ -319,36 +309,14 @@ func main() {
 		bot.Start()
 	}()
 
-	// The background dispatcher. Without it a campaign only advances when a
-	// human types a command, so a process that restarts mid-run leaves the
-	// campaign paused with queued recipients that nothing will ever pick up.
 	workerCtx, cancelWorker := context.WithCancel(context.Background())
 	defer cancelWorker()
 
-	dispatcher := services.NewDispatcher(supabase, services.NewDispatcherConfig(),
-		func(ctx context.Context, campaign *services.DispatchCampaign, bodyFor func(services.CampaignMessage) string) (*services.SendOutcome, error) {
-			sender := services.NewCampaignSender(supabase, httpsms, services.SenderConfig{
-				PerSecond:      cfg.QueuePerSecond,
-				PauseEvery:     cfg.QueuePauseEvery,
-				PauseFor:       time.Duration(cfg.QueuePauseSecs) * time.Second,
-				DailyMax:       cfg.DailyMax,
-				MaxRetries:     3,
-				InviteCooldown: cfg.InviteCooldown(),
-			}).WithTelegram(telegramSender, r2).
-				WithSelfLink(services.SelfLinkURL(cfg.TelegramBotUsername))
-			// The sender takes and refreshes the campaign's dispatch lease
-			// itself, so one owner records the heartbeat for every run,
-			// whether it was started here or from the bot.
-			return sender.SendCampaign(ctx, campaign.ID, bodyFor)
-		})
-	go dispatcher.Start(workerCtx)
 	// The daily digest runs inside the process because free Render has no cron.
 	go adminHandler.StartDigestScheduler(workerCtx)
 	go adminHandler.StartNudgeScheduler(workerCtx)
 
-	// The inbound webhook listener. Replies had nowhere to arrive before, so a
-	// contact answering "what is the price?" produced no record and a contact
-	// wanting to stop produced none either.
+	// The inbound webhook listener records replies and consent withdrawals.
 	notifyOwner := adminHandler.InboundNotifier()
 	inbound := services.NewInboundServer(supabase, cfg.InboundSigningKey, nil, notifyOwner)
 	if cfg.InboundSigningKey == "" {
@@ -381,7 +349,6 @@ func main() {
 
 	log.Println("Shutting down...")
 	bot.Stop()
-	dispatcher.Stop()
 	cancelWorker()
 
 	// Drain the inbound listener rather than dropping replies mid-flight.

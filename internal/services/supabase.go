@@ -104,8 +104,7 @@ type companyIDKey struct{}
 // partial index over the NULL case, but Company declares it as an int64 where
 // pgx cannot decode NULL. Without the COALESCE a single unbound organisation --
 // exactly the state 002 was written to allow -- makes ListCompanies fail
-// outright, taking /orgs, /companies, /stats and the whole compose flow down
-// with it. Callers already test `!= 0` to mean "not bound", so 0 is the
+// outright, taking /orgs, /stats and the admin screens down with it. Callers already test `!= 0` to mean "not bound", so 0 is the
 // correct stand-in for NULL.
 //
 // The projection is spelled out at each call site rather than shared through a
@@ -230,9 +229,8 @@ type Medicine struct {
 // Both previously stopped at notes, so brand, generic name, strength, dosage
 // form, manufacturer, pack size and rx_required were never read by any query in
 // the codebase. They were written on create and on import, and then silently
-// dropped on the way out: a catalogue could hold a product and no screen, the
-// campaign composer or the review summary could show that the pharmaceutical
-// detail was blank.
+// dropped on the way out: a catalogue could hold a product and no screen or
+// review summary could show that the pharmaceutical detail was blank.
 const adminMedicineColumns = `id, company_id, name, category, unit, price, stock_qty,
 	expiry_date, notes, updated_at, brand, generic_name, strength, dosage_form,
 	manufacturer, pack_size, rx_required, product_type, equipment_name,
@@ -391,8 +389,8 @@ type Buyer struct {
 //
 // It is a named constant so a test can assert that a reader has not quietly
 // dropped a column again: company_name and tier were written by the importer
-// for the life of the project and read by nothing, so the contact screen and
-// the campaign preview showed contacts with their organisation and tier blank.
+// for the life of the project and read by nothing, so the contact screen showed
+// contacts with their organisation and tier blank.
 const buyerColumns = `id, company_id, phone_number, COALESCE(name,''), COALESCE(company_name,''),
 	COALESCE(region,''), tags, COALESCE(tier,''), opt_in,
 	COALESCE(telegram_chat_id,0), COALESCE(telegram_opt_in,false), telegram_invited_at`
@@ -409,7 +407,7 @@ func buyerScanDest(b *Buyer) []any {
 
 // ListBuyers returns contacts for a company. Unless filters explicitly ask
 // otherwise it excludes opt_in = false, so a contact who opted out can never be
-// reached by a broadcast.
+// reached by a send.
 func (c *SupabaseClient) ListBuyers(ctx context.Context, companyID string, filters map[string]string) ([]Buyer, error) {
 	ctx = c.WithCompany(ctx, companyID)
 	query := `SELECT ` + buyerColumns + ` FROM buyers WHERE company_id = $1`
@@ -461,43 +459,6 @@ func (c *SupabaseClient) ListBuyers(ctx context.Context, companyID string, filte
 	return buyers, nil
 }
 
-func (c *SupabaseClient) CountBuyers(ctx context.Context, companyID string, filters map[string]string) (int, error) {
-	ctx = c.WithCompany(ctx, companyID)
-	query := `SELECT COUNT(*) FROM buyers WHERE company_id = $1`
-	args := []any{companyID}
-	i := 2
-
-	if region, ok := filters["region"]; ok && region != "" {
-		query += fmt.Sprintf(" AND region = $%d", i)
-		args = append(args, region)
-		i++
-	}
-	if tag, ok := filters["tag"]; ok && tag != "" {
-		query += fmt.Sprintf(" AND $%d = ANY(tags)", i)
-		args = append(args, tag)
-		i++
-	}
-	if tier, ok := filters["tier"]; ok && tier != "" {
-		query += fmt.Sprintf(" AND tier = $%d", i)
-		args = append(args, tier)
-		i++
-	}
-	if name, ok := filters["company_name"]; ok && name != "" {
-		query += fmt.Sprintf(" AND company_name = $%d", i)
-		args = append(args, name)
-		i++
-	}
-
-	// Must mirror ListBuyers so previews quote the number that will be messaged.
-	if v, ok := filters["_include_opted_out"]; !ok || v == "" || v == "false" {
-		query += " AND opt_in = true"
-	}
-
-	var count int
-	err := c.pool.QueryRow(ctx, query, args...).Scan(&count)
-	return count, err
-}
-
 func (c *SupabaseClient) BulkInsertBuyers(ctx context.Context, companyID string, buyers []Buyer) error {
 	ctx = c.WithCompany(ctx, companyID)
 	tx, err := c.pool.Begin(ctx)
@@ -521,98 +482,4 @@ func (c *SupabaseClient) BulkInsertBuyers(ctx context.Context, companyID string,
 		}
 	}
 	return tx.Commit(ctx)
-}
-
-// ===================== Templates =====================
-
-type Template struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Content   string    `json:"content"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-func (c *SupabaseClient) ListTemplates(ctx context.Context) ([]Template, error) {
-	rows, err := c.pool.Query(ctx, `SELECT id, name, content, created_at FROM templates ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var templates []Template
-	for rows.Next() {
-		var t Template
-		if err := rows.Scan(&t.ID, &t.Name, &t.Content, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		templates = append(templates, t)
-	}
-	return templates, nil
-}
-
-func (c *SupabaseClient) GetTemplate(ctx context.Context, name string) (*Template, error) {
-	var t Template
-	err := c.pool.QueryRow(ctx, `SELECT id, name, content, created_at FROM templates WHERE name = $1`, name).
-		Scan(&t.ID, &t.Name, &t.Content, &t.CreatedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	return &t, err
-}
-
-// ===================== Campaigns =====================
-
-type Campaign struct {
-	ID             string     `json:"id"`
-	CompanyID      string     `json:"company_id"`
-	TemplateID     string     `json:"template_id"`
-	MedicineIDs    []string   `json:"medicine_ids"`
-	RecipientCount int        `json:"recipient_count"`
-	Status         string     `json:"status"`
-	SentAt         *time.Time `json:"sent_at,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-}
-
-func (c *SupabaseClient) CreateCampaign(ctx context.Context, companyID string, camp *Campaign) error {
-	// RETURNING id is required: without it camp.ID stays empty and the campaign
-	// can never be updated or reported on afterwards.
-	return c.pool.QueryRow(ctx, `
-		INSERT INTO campaigns (company_id, template_id, medicine_ids, recipient_count, status)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id
-	`, companyID, camp.TemplateID, camp.MedicineIDs, camp.RecipientCount, camp.Status).Scan(&camp.ID)
-}
-
-func (c *SupabaseClient) UpdateCampaignStatus(ctx context.Context, campaignID, status string, sentAt *time.Time) error {
-	query := `UPDATE campaigns SET status = $1`
-	args := []any{status}
-	if sentAt != nil {
-		query += `, sent_at = $2`
-		args = append(args, *sentAt)
-	}
-	query += ` WHERE id = $3`
-	args = append(args, campaignID)
-	_, err := c.pool.Exec(ctx, query, args...)
-	return err
-}
-
-func (c *SupabaseClient) ListCampaigns(ctx context.Context, companyID string) ([]Campaign, error) {
-	rows, err := c.pool.Query(ctx, `
-		SELECT id, company_id, template_id, medicine_ids, recipient_count, status, sent_at, created_at
-		FROM campaigns WHERE company_id = $1 ORDER BY created_at DESC LIMIT 50
-	`, companyID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var campaigns []Campaign
-	for rows.Next() {
-		var c Campaign
-		if err := rows.Scan(&c.ID, &c.CompanyID, &c.TemplateID, &c.MedicineIDs, &c.RecipientCount, &c.Status, &c.SentAt, &c.CreatedAt); err != nil {
-			return nil, err
-		}
-		campaigns = append(campaigns, c)
-	}
-	return campaigns, nil
 }

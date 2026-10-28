@@ -56,26 +56,11 @@ type OrgReport struct {
 	Status       string
 	Range        ReportRange
 	Since        *time.Time
-	Campaigns    int
-	Progress     CampaignProgress
 	Leads        int
 	Replies      int
 	OptOuts      int
 	Licences     int
 	ChannelPosts int
-}
-
-func (r *OrgReport) OtherDeliveries() int {
-	if r == nil {
-		return 0
-	}
-	other := r.Progress.Total -
-		(r.Progress.Pending + r.Progress.Sent + r.Progress.Delivered +
-			r.Progress.Failed + r.Progress.Unknown)
-	if other < 0 {
-		return 0
-	}
-	return other
 }
 
 func (c *SupabaseClient) OrgReportFor(ctx context.Context, companyID, rangeKey string, now time.Time) (*OrgReport, error) {
@@ -97,28 +82,10 @@ func (c *SupabaseClient) OrgReportFor(ctx context.Context, companyID, rangeKey s
 			  FROM companies co
 			 WHERE co.id = $1 AND co.deleted_at IS NULL
 		),
-		camp AS (
-			SELECT count(*) AS campaigns
-			  FROM campaigns ca
-			 WHERE ca.company_id = $1
-			   AND ($2::timestamptz IS NULL OR ca.created_at >= $2)
-		),
-		delivery AS (
-			SELECT count(*) AS total,
-			       count(*) FILTER (WHERE cm.status = $3) AS pending,
-			       count(*) FILTER (WHERE cm.status = $4) AS sent,
-			       count(*) FILTER (WHERE cm.status = $5) AS delivered,
-			       count(*) FILTER (WHERE cm.status = $6) AS failed,
-			       count(*) FILTER (WHERE cm.status = $7) AS unknown
-			  FROM campaign_messages cm
-			  JOIN campaigns ca ON ca.id = cm.campaign_id
-			 WHERE ca.company_id = $1
-			   AND ($2::timestamptz IS NULL OR cm.created_at >= $2)
-		),
 		events AS (
-			SELECT count(*) FILTER (WHERE ce.event_type IN ($8,$9,$10)) AS leads,
-			       count(*) FILTER (WHERE ce.event_type = $11) AS replies,
-			       count(*) FILTER (WHERE ce.event_type = $12) AS optouts
+			SELECT count(*) FILTER (WHERE ce.event_type IN ($3,$4,$5)) AS leads,
+			       count(*) FILTER (WHERE ce.event_type = $6) AS replies,
+			       count(*) FILTER (WHERE ce.event_type = $7) AS optouts
 			  FROM customer_events ce
 			 WHERE ce.company_id = $1
 			   AND ($2::timestamptz IS NULL OR ce.created_at >= $2)
@@ -130,22 +97,15 @@ func (c *SupabaseClient) OrgReportFor(ctx context.Context, companyID, rangeKey s
 			   AND ($2::timestamptz IS NULL OR p.created_at >= $2)
 		)
 		SELECT c.id::text, c.name, c.org_type, c.status, c.licences,
-		       camp.campaigns, d.total, d.pending, d.sent, d.delivered, d.failed, d.unknown,
 		       e.leads, e.replies, e.optouts, p.channel_posts
 		  FROM company c
-		  CROSS JOIN camp
-		  CROSS JOIN delivery d
 		  CROSS JOIN events e
 		  CROSS JOIN posts p
 	`, companyID, since,
-		MsgPending, MsgSent, MsgDelivered, MsgFailed, MsgUnknown,
 		EventQuoteRequested, EventCallbackRequested, EventInterest,
 		EventReplyReceived, EventConsentWithdrawn,
 	).Scan(
 		&r.CompanyID, &r.CompanyName, &r.OrgType, &r.Status, &r.Licences,
-		&r.Campaigns,
-		&r.Progress.Total, &r.Progress.Pending, &r.Progress.Sent,
-		&r.Progress.Delivered, &r.Progress.Failed, &r.Progress.Unknown,
 		&r.Leads, &r.Replies, &r.OptOuts, &r.ChannelPosts,
 	)
 	if errors.Is(err, errNoRowsSentinel) {
@@ -167,17 +127,11 @@ func OrgReportCSV(r *OrgReport) ([]byte, error) {
 	}
 	rows := [][]string{
 		{
-			"organisation", "status", "org_type", "range", "since", "campaigns",
-			"recipients", "queued", "sent", "delivered", "failed", "unknown",
-			"other_statuses", "leads", "replies", "opt_outs",
-			"licence_documents", "channel_posts",
+			"organisation", "status", "org_type", "range", "since",
+			"leads", "replies", "opt_outs", "licence_documents", "channel_posts",
 		},
 		{
 			r.CompanyName, r.Status, OrgTypeLabel(r.OrgType), r.Range.Label, since,
-			strconv.Itoa(r.Campaigns), strconv.Itoa(r.Progress.Total),
-			strconv.Itoa(r.Progress.Pending), strconv.Itoa(r.Progress.Sent),
-			strconv.Itoa(r.Progress.Delivered), strconv.Itoa(r.Progress.Failed),
-			strconv.Itoa(r.Progress.Unknown), strconv.Itoa(r.OtherDeliveries()),
 			strconv.Itoa(r.Leads), strconv.Itoa(r.Replies), strconv.Itoa(r.OptOuts),
 			strconv.Itoa(r.Licences), strconv.Itoa(r.ChannelPosts),
 		},

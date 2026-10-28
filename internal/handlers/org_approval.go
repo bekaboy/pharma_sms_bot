@@ -75,7 +75,7 @@ func (h *AdminHandler) renderPendingPage(c tb.Context, ctx context.Context, noti
 		body.WriteString(line + "\n\n")
 	}
 
-	return c.Send(body.String()+"Approving lets the owner manage their catalogue and receive campaigns.",
+	return c.Send(body.String()+"Approving lets the owner manage their catalogue.",
 		pendingMarkup(page.Items, offset, page.HasPrev(), page.HasNext()), tb.ModeMarkdown)
 }
 
@@ -160,8 +160,8 @@ func (h *AdminHandler) handleApprovalReviewCallback(c tb.Context, data string) e
 	fmt.Fprintf(&sb, "Address: %s\n", valueOrMissing(profile.Address))
 	fmt.Fprintf(&sb, "Phone: %s\n", valueOrMissing(profile.Phone))
 	fmt.Fprintf(&sb, "\n📄 Licence: %s\n", licence)
-	fmt.Fprintf(&sb, "\n📦 Products: %d · 👥 Contacts: %d · 📨 Campaigns: %d\n",
-		profile.ProductCount, profile.ContactCount, profile.CampaignCount)
+	fmt.Fprintf(&sb, "\n📦 Products: %d · 👥 Contacts: %d\n",
+		profile.ProductCount, profile.ContactCount)
 	fmt.Fprintf(&sb, "\nCreated: %s", profile.CreatedAt.Format("02 Jan 2006"))
 
 	markup := &tb.ReplyMarkup{}

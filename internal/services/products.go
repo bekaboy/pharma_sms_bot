@@ -207,64 +207,6 @@ func (c *SupabaseClient) ReviewMedicine(ctx context.Context, medicineID string, 
 	return nil
 }
 
-// ===================== Templates =====================
-
-// ListAllTemplates returns the global message templates.
-func (c *SupabaseClient) ListAllTemplates(ctx context.Context) ([]Template, error) {
-	rows, err := c.pool.Query(ctx, `SELECT id, name, content, created_at FROM templates ORDER BY name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := []Template{}
-	for rows.Next() {
-		var t Template
-		if err := rows.Scan(&t.ID, &t.Name, &t.Content, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
-
-// UpsertTemplate stores a template, keyed on its unique name.
-func (c *SupabaseClient) UpsertTemplate(ctx context.Context, name, content string, byAdmin int64) error {
-	name = strings.ToLower(strings.TrimSpace(name))
-	content = strings.TrimSpace(content)
-	if name == "" {
-		return fmt.Errorf("template name is required")
-	}
-	if content == "" {
-		return fmt.Errorf("template content is required")
-	}
-	if len(content) > 2000 {
-		return fmt.Errorf("template is %d characters; keep it under 2000", len(content))
-	}
-
-	_, err := c.pool.Exec(ctx, `
-		INSERT INTO templates (name, content) VALUES ($1, $2)
-		ON CONFLICT (name) DO UPDATE SET content = EXCLUDED.content
-	`, name, content)
-	if err == nil {
-		c.audit(ctx, byAdmin, "template.upsert", "templates", name, nil)
-	}
-	return err
-}
-
-// DeleteTemplate removes a template.
-func (c *SupabaseClient) DeleteTemplate(ctx context.Context, name string, byAdmin int64) error {
-	tag, err := c.pool.Exec(ctx, `DELETE FROM templates WHERE name = $1`, strings.ToLower(strings.TrimSpace(name)))
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	c.audit(ctx, byAdmin, "template.delete", "templates", name, nil)
-	return nil
-}
-
 // CountSubmissions powers the admin dashboard.
 func (c *SupabaseClient) CountSubmissions(ctx context.Context) (int, error) {
 	var n int
