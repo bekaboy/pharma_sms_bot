@@ -767,8 +767,8 @@ Update `internal/migrations/runner_test.go` to include
 - [x] ~~Run `go vet ./...`.~~
 - [x] ~~Run `go build ./...`.~~
 - [ ] Run the complete manual Telegram smoke checklist.
-- [ ] Verify `/health` returns 200 on the deployed service.
-- [ ] Verify the Render deploy is live.
+- [x] ~~Verify `/health` returns 200 on the deployed service.~~
+- [x] ~~Verify the Render deploy is live.~~
 - [ ] Verify no campaign button, command, count, report, or copy remains.
 - [ ] Verify the persistent keyboard and every admin journey.
 - [ ] Update this file with the final verification log.
@@ -850,7 +850,9 @@ Record evidence here. Do not include secrets.
 | 2026-10-28 | Admin keyboard/dashboard | pass | pass | pending | pending | Persistent admin reply keyboard; `/admin` installs it; dashboard counts and entry points updated; no admin `RemoveKeyboard`; tests pass |
 | 2026-10-28 | Routing/help contract | pass | pass | pending | pending | `/products` owner collision fixed; full batch ids shown for rollback; help/menu/callback/markup tests pass |
 | 2026-10-28 | Staff management | pass | pass | pending | pending | Add prompt now consumes text via `StateStaffAdd`; staff rows open role/remove actions; last-admin demotion/removal blocked; helper tests added |
-| 2026-10-28 | Final code checks | pass | pass | pending | pending | `gofmt` clean; `go test ./...`, `go vet ./...`, `go build ./...` pass; help/report copy checked for campaign remnants |
+| 2026-10-28 | Final code checks | pass | pass | pending | pending | `gofmt` clean; `go test -count=1 ./...`, `go vet ./...`, `go build ./...` pass; help/report copy checked for campaign remnants |
+| 2026-10-28 | Commit and deploy | pass | pass | live | deployed | Commit `89ff272` pushed to `main`; Render deploy `dep-dbh64nd9el5s73dj7lp0` is live; `/health` returned 200 with body `ok` |
+| 2026-10-28 | Schema cleanup | n/a | n/a | deferred | deferred | User chose to defer campaign table removal until after a verified backup; no `026` migration added |
 |  |  |  |  |  |  |  |
 |  |  |  |  |  |  |  |
 |  |  |  |  |  |  |  |
