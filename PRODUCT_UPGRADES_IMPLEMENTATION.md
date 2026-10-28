@@ -1080,7 +1080,8 @@ has actually passed.
 | 2026-10-27 | 7 | `go build ./...` full | PASS | no output |
 | 2026-10-27 | 7 | targeted importer/services/handlers/migrations tests | PASS | `go test ./internal/importer -run 'Paste\|ProductBlock\|Expiry'`; `go test ./internal/services -run 'Raw\|Search\|Import\|Projection'`; `go test ./internal/handlers -run 'Paste\|Raw\|Catalogue\|ProductCreate\|Search\|Callback'`; `go test ./internal/migrations` |
 | 2026-10-28 | 7 | final regression after review fixes | PASS | `go test ./... -count=1`; `go vet ./...`; `go build ./...`; raw-text exactness, raw-edit callback, equipment fields/raw/search, rune limits, pipe parsing, long-message guards, paste start/retry, and new callback route/length coverage checked |
-|  | 7 | Database verification |  | live database not configured in this environment |
+| 2026-10-28 | 7 | Deploy | PASS | commit `b032394`; Render deploy `dep-dbh3lkfb9u1s73e9f2f0` live; `/health` HTTP 200 |
+| 2026-10-28 | 7 | Database verification | PASS | `schema_migrations` max `025_product_raw_text.sql`; `medicines.raw_text` and `idx_medicines_raw_text_trgm` present |
 |  | 7 | Telegram smoke test |  | pending |
 
 ## 19. Final sign-off
@@ -1089,7 +1090,7 @@ has actually passed.
 - [x] All tests pass.
 - [x] `go vet` passes.
 - [x] `go build` passes.
-- [ ] Database verification complete.
+- [x] Database verification complete.
 - [ ] Telegram smoke test complete.
 - [x] No secrets or production data in logs/docs.
 - [ ] User has reviewed the result.
