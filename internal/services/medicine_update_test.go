@@ -24,3 +24,17 @@ func TestUpdateMedicineRejectsUnknownColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestRawTextIsWritableButNotIdentity(t *testing.T) {
+	if !medicineWritableColumns["raw_text"] {
+		t.Fatal("raw_text must be writable")
+	}
+	if productIdentityColumns["raw_text"] {
+		t.Fatal("raw_text must not reset approval on its own")
+	}
+	for _, key := range []string{"name", "brand", "generic_name", "strength", "dosage_form", "manufacturer", "origin_country", "expiry_date", "product_type"} {
+		if !productIdentityColumns[key] {
+			t.Errorf("%q should be an identity column", key)
+		}
+	}
+}

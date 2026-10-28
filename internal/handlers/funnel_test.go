@@ -20,6 +20,12 @@ func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
 		dashNewProduct, dashProductSearch,
 		dashLicenceView, dashLicenceMissing,
 		"np:0", "npo:abc123def456", "prodcancel:abc123def456", "ps:0",
+		"orgp:abc123def456:paste", "orgp:abc123def456:view:0", "orgp:abc123def456:new",
+		"orgpc:abc123def456",
+		"prde:abcdef012345:raw", "praw:abcdef012345:edit", "praw:save",
+		"praw:cancel", "praw:again", "prodreview:save", "prodreview:cancel",
+		"prodreview:edit:identity", "prodreview:edit:commercial",
+		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0", "org:abc123def456:licup",
 		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
@@ -60,6 +66,12 @@ func TestCallbackPayloadsFitTelegramLimit(t *testing.T) {
 		dashNewProduct, dashProductSearch,
 		dashLicenceView, dashLicenceMissing,
 		"np:0", "npo:abc123def456", "prodcancel:abc123def456", "ps:0",
+		"orgp:abc123def456:paste", "orgp:abc123def456:view:0", "orgp:abc123def456:new",
+		"orgpc:abc123def456",
+		"prde:abcdef012345:raw", "praw:abcdef012345:edit", "praw:save",
+		"praw:cancel", "praw:again", "prodreview:save", "prodreview:cancel",
+		"prodreview:edit:identity", "prodreview:edit:commercial",
+		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0",
 		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
@@ -197,6 +209,12 @@ func TestNavCallbackPayloadsRoute(t *testing.T) {
 		"dash:resume", "dash:newproduct", "dash:productsearch",
 		"dash:lic:view", "dash:lic:missing",
 		"np:0", "npo:abc123def456", "prodcancel:abc123def456", "ps:0",
+		"orgp:abc123def456:paste", "orgp:abc123def456:view:0", "orgp:abc123def456:new",
+		"orgpc:abc123def456",
+		"prde:abcdef012345:raw", "praw:abcdef012345:edit", "praw:save",
+		"praw:cancel", "praw:again", "prodreview:save", "prodreview:cancel",
+		"prodreview:edit:identity", "prodreview:edit:commercial",
+		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0",
 		"rep:orgs:0", "rep:campaigns", "rep:r:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
@@ -243,12 +261,14 @@ func TestManualProductEntryIsReachable(t *testing.T) {
 	short := "abc123def456"
 	m := productChoiceMarkup(short)
 
-	var manual, template, upload bool
+	var manual, paste, template, upload bool
 	for _, row := range m.InlineKeyboard {
 		for _, b := range row {
 			switch {
 			case b.Data == "choice:manual:"+short:
 				manual = true
+			case b.Data == "choice:paste:"+short:
+				paste = true
 			case b.Data == "choice:tpl:products":
 				template = true
 			case b.Data == "choice:upload:products":
@@ -258,6 +278,9 @@ func TestManualProductEntryIsReachable(t *testing.T) {
 	}
 	if !manual {
 		t.Error("the products screen must offer one-at-a-time entry")
+	}
+	if !paste {
+		t.Error("the products screen must offer pasted-list entry")
 	}
 	if !template || !upload {
 		t.Error("the products screen must still offer the template and upload paths")

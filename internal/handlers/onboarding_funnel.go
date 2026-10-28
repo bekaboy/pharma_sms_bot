@@ -80,6 +80,17 @@ func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
 		}
 		return h.startProductCreate(c, arg)
 
+	case "paste":
+		if err := respond(); err != nil {
+			return err
+		}
+		comp, err := h.supabase.ResolveCompany(ctx, arg)
+		if err != nil {
+			return c.Send("That organisation is no longer available. Press the button again.",
+				errorButtons(dashHome), tb.ModeMarkdown)
+		}
+		return h.startProductPaste(c, comp)
+
 	case "review":
 		if err := respond(); err != nil {
 			return err
@@ -192,8 +203,9 @@ func (h *AdminHandler) renderProductChoice(c tb.Context, org *services.Company) 
 		Text: fmt.Sprintf(
 			"📦 *Products for %s*\n\n"+
 				"*One at a time* is quickest for a handful of medicines.\n"+
+				"*Paste a list* is quickest when you already have product text in a chat.\n"+
 				"*A template* is quickest for a catalogue you already have in a spreadsheet.\n"+
-				"Either way, everything is shown to you before it is written.",
+				"*Upload a file* works too. Everything is shown to you before it is written.",
 			escapeMD(org.Name)),
 		Markup: markup,
 	}.Send(c)
@@ -382,7 +394,10 @@ func (h *AdminHandler) noOrgMessage(c tb.Context) error {
 // asserted without a Telegram connection.
 func productChoiceMarkup(short string) *tb.ReplyMarkup {
 	m := &tb.ReplyMarkup{}
-	inlineRow(m, tb.Btn{Text: "✍️ One at a time", Data: "choice:manual:" + short})
+	inlineRow(m,
+		tb.Btn{Text: "✍️ One at a time", Data: "choice:manual:" + short},
+		tb.Btn{Text: "📋 Paste a list", Data: "choice:paste:" + short},
+	)
 	inlineRow(m,
 		tb.Btn{Text: "📄 Get a template", Data: "choice:tpl:products"},
 		tb.Btn{Text: "📥 Upload a file", Data: "choice:upload:products"},

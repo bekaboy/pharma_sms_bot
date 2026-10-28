@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // This file is the admin-facing product CRUD. It sits alongside the older
@@ -40,13 +41,16 @@ var medicineWritableColumns = map[string]bool{
 	"rx_required":  true,
 	"product_type": true, "equipment_name": true, "equipment_info": true,
 	"origin_country": true, "bulk_price": true, "bulk_min_qty": true,
-	"units_per_box": true, "boxes_per_carton": true,
+	"units_per_box": true, "boxes_per_carton": true, "raw_text": true,
 }
 
 // EditableProductFields lists the writable columns, for building help text.
 func EditableProductFields() []string {
 	out := make([]string, 0, len(medicineWritableColumns))
 	for name := range medicineWritableColumns {
+		if name == "raw_text" {
+			continue
+		}
 		out = append(out, name)
 	}
 	sort.Strings(out)
@@ -158,7 +162,9 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 		if !medicineWritableColumns[key] {
 			return 0, fmt.Errorf("field %q cannot be edited", key)
 		}
-		raw = strings.TrimSpace(raw)
+		if key != "raw_text" {
+			raw = strings.TrimSpace(raw)
+		}
 
 		switch key {
 		case "price", "bulk_price":
@@ -211,7 +217,7 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 
 		case "dosage_form":
 			v := strings.ToLower(raw)
-			if !validDosageForms[v] {
+			if v != "" && !validDosageForms[v] {
 				return 0, fmt.Errorf("dosage_form must be one of: %s", strings.Join(DosageFormOptions(), ", "))
 			}
 			values[key] = v
@@ -230,11 +236,20 @@ func (c *SupabaseClient) UpdateProduct(ctx context.Context, companyID, productID
 			if raw == "" {
 				return 0, fmt.Errorf("name cannot be empty")
 			}
+			if utf8.RuneCountInString(raw) > 200 {
+				return 0, fmt.Errorf("name is too long (max 200 characters)")
+			}
 			values[key] = raw
 			// Keep the upsert key in step with the display name, otherwise the
 			// next catalogue import would add a second row instead of updating
 			// this one.
 			values["normalised_name"] = NormalizeProductName(raw)
+
+		case "raw_text":
+			if utf8.RuneCountInString(raw) > 3500 {
+				return 0, fmt.Errorf("raw_text is too long (max 3500 characters)")
+			}
+			values[key] = raw
 
 		default:
 			values[key] = raw
@@ -338,6 +353,7 @@ type NewProduct struct {
 	BulkMinQty     int
 	UnitsPerBox    int
 	BoxesPerCarton int
+	RawText        string
 	// PromotionStatus defaults to draft for an admin-built product. Importer
 	// self-service starts at submitted so the operator sees it for review.
 	PromotionStatus string
@@ -359,7 +375,7 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 	if in.Name == "" || in.Name == "Unnamed product" {
 		return nil, fmt.Errorf("a product needs at least a generic name, an equipment name or a brand")
 	}
-	if len(in.Name) > 200 {
+	if utf8.RuneCountInString(in.Name) > 200 {
 		return nil, fmt.Errorf("product name is too long (max 200 characters)")
 	}
 	if in.Price < 0 || in.BulkPrice < 0 {
@@ -404,16 +420,16 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 			company_id, name, normalised_name, category, unit, price, stock_qty, expiry_date, notes,
 			brand, generic_name, strength, dosage_form, manufacturer, pack_size, rx_required, stock_updated_at,
 			product_type, equipment_name, equipment_info, origin_country,
-			bulk_price, bulk_min_qty, units_per_box, boxes_per_carton,
+			bulk_price, bulk_min_qty, units_per_box, boxes_per_carton, raw_text,
 			promotion_status, promotion_requested_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now(),
-		          $17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+		          $17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
 		RETURNING id
 	`, in.CompanyID, in.Name, normalised, in.Category, in.Unit, in.Price, in.StockQty,
 		in.ExpiryDate, in.Notes, in.Brand, in.GenericName, in.Strength, in.DosageForm,
 		in.Manufacturer, in.PackSize, in.RxRequired,
 		in.ProductType, in.EquipmentName, in.EquipmentInfo, in.OriginCountry,
-		in.BulkPrice, in.BulkMinQty, in.UnitsPerBox, in.BoxesPerCarton,
+		in.BulkPrice, in.BulkMinQty, in.UnitsPerBox, in.BoxesPerCarton, in.RawText,
 		in.PromotionStatus, requestedAt)
 
 	var id string

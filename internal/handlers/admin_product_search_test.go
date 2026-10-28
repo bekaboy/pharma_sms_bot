@@ -8,7 +8,7 @@ import (
 )
 
 func TestProductSearchLineIncludesCompanyContactAndPrice(t *testing.T) {
-	p := services.MedicineListItem{
+	p := services.ProductSearchResult{MedicineListItem: services.MedicineListItem{
 		ID:              "abcdef012345",
 		Name:            "Paracetamol 500mg",
 		CompanyName:     "Adulis Pharma",
@@ -16,8 +16,8 @@ func TestProductSearchLineIncludesCompanyContactAndPrice(t *testing.T) {
 		CompanyPhone:    "+251911234567",
 		Price:           12.5,
 		StockQty:        300,
-	}
-	line := productSearchLine(p)
+	}}
+	line := productSearchLine(p, "Paracetamol")
 	for _, want := range []string{
 		"Paracetamol 500mg", "Adulis Pharma", "Bole", "+251911234567",
 		"12.50 ETB", "300 in stock", "abcdef012345",
@@ -29,21 +29,23 @@ func TestProductSearchLineIncludesCompanyContactAndPrice(t *testing.T) {
 }
 
 func TestProductSearchMarkupHasProductOrgAndPagingButtons(t *testing.T) {
-	page := services.NewPage([]services.MedicineListItem{{
-		ID:          "abcdef012345",
-		CompanyID:   "fedcba543210",
-		Name:        "Paracetamol 500mg",
-		CompanyName: "Adulis Pharma",
+	page := services.NewPage([]services.ProductSearchResult{{
+		MedicineListItem: services.MedicineListItem{
+			ID:          "abcdef012345",
+			CompanyID:   "fedcba543210",
+			Name:        "Paracetamol 500mg",
+			CompanyName: "Adulis Pharma",
+		},
 	}}, 20, 8, 8)
 
 	markup := productSearchMarkup(page, true)
 	want := map[string]bool{
-		"prde:abcdef012345:menu": false,
-		"org:fedcba543210:view":  false,
-		"ps:0":                   false,
-		"ps:16":                  false,
-		dashProductSearch:        false,
-		dashHome:                 false,
+		"prde:abcdef012345:raw": false,
+		"org:fedcba543210:view": false,
+		"ps:0":                  false,
+		"ps:16":                 false,
+		dashProductSearch:       false,
+		dashHome:                false,
 	}
 	for _, row := range markup.InlineKeyboard {
 		for _, button := range row {
@@ -60,11 +62,13 @@ func TestProductSearchMarkupHasProductOrgAndPagingButtons(t *testing.T) {
 }
 
 func TestProductSearchMarkupOmitsPagingForCommandSearch(t *testing.T) {
-	page := services.NewPage([]services.MedicineListItem{{
-		ID:          "abcdef012345",
-		CompanyID:   "fedcba543210",
-		Name:        "Paracetamol 500mg",
-		CompanyName: "Adulis Pharma",
+	page := services.NewPage([]services.ProductSearchResult{{
+		MedicineListItem: services.MedicineListItem{
+			ID:          "abcdef012345",
+			CompanyID:   "fedcba543210",
+			Name:        "Paracetamol 500mg",
+			CompanyName: "Adulis Pharma",
+		},
 	}}, 20, 0, 8)
 
 	markup := productSearchMarkup(page, false)
@@ -74,5 +78,33 @@ func TestProductSearchMarkupOmitsPagingForCommandSearch(t *testing.T) {
 				t.Errorf("command search has paging button %q without FSM state", button.Data)
 			}
 		}
+	}
+}
+
+func TestProductSearchLineShowsRawSnippetOnlyForRawMatch(t *testing.T) {
+	p := services.ProductSearchResult{
+		MedicineListItem: services.MedicineListItem{
+			ID: "abcdef012345", Name: "Amyn 250 Capsule", CompanyName: "Adulis Pharma",
+		},
+		RawText: "5. Amyn 250 Capsule\nManufacturer: Cadila\nPrice: 370",
+	}
+	line := productSearchLine(p, "Cadila")
+	if !strings.Contains(line, "Manufacturer: Cadila") {
+		t.Errorf("raw match snippet missing:\n%s", line)
+	}
+	line = productSearchLine(p, "Amyn")
+	if strings.Contains(line, "Manufacturer: Cadila") {
+		t.Errorf("structured match should not show a raw snippet:\n%s", line)
+	}
+}
+
+func TestSnippetAroundTruncatesAndKeepsTheMatch(t *testing.T) {
+	raw := strings.Repeat("x", 300) + " NEEDLE " + strings.Repeat("y", 300)
+	got := snippetAround(raw, "NEEDLE", 80)
+	if len([]rune(got)) > 82 {
+		t.Errorf("snippet is %d runes, want at most 82: %q", len([]rune(got)), got)
+	}
+	if !strings.Contains(got, "NEEDLE") {
+		t.Errorf("snippet lost the match: %q", got)
 	}
 }

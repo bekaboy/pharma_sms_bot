@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/httpsms/telegram-bot/internal/fsm"
 	"github.com/httpsms/telegram-bot/internal/services"
@@ -29,20 +31,32 @@ func (h *AdminHandler) showOrgProductsMenu(c tb.Context, comp *services.Company)
 	}
 	short := services.ShortID(profile.ID)
 
+	drafts, rejected := 0, 0
+	if profile.OrgType == services.OrgTypeImport {
+		drafts, _ = h.supabase.SubmissionCount(ctx, profile.ID, services.PromotionDraft)
+		rejected, _ = h.supabase.SubmissionCount(ctx, profile.ID, services.PromotionRejected)
+	}
+
+	return c.Send(fmt.Sprintf("📦 *Products — %s*\n\n%d in the catalogue.\n"+
+		"Create one by hand, import a file, or edit what is already there.",
+		escapeMD(profile.Name), profile.ProductCount),
+		orgProductsMenuMarkup(short, drafts, rejected), tb.ModeMarkdown)
+}
+
+func orgProductsMenuMarkup(short string, drafts, rejected int) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
 		tb.Btn{Text: "➕ Create product", Data: "orgp:" + short + ":new"},
 		tb.Btn{Text: "✏️ Edit products", Data: "orgp:" + short + ":list:0"},
 	)
 	inlineRow(markup,
+		tb.Btn{Text: "👁 View products", Data: "orgp:" + short + ":view:0"},
+		tb.Btn{Text: "📋 Paste products", Data: "orgp:" + short + ":paste"},
+	)
+	inlineRow(markup,
 		tb.Btn{Text: "📥 Import file", Data: "orgp:" + short + ":import"},
 		tb.Btn{Text: "📄 Template", Data: "tpl:products:csv"},
 	)
-	drafts, rejected := 0, 0
-	if profile.OrgType == services.OrgTypeImport {
-		drafts, _ = h.supabase.SubmissionCount(ctx, profile.ID, services.PromotionDraft)
-		rejected, _ = h.supabase.SubmissionCount(ctx, profile.ID, services.PromotionRejected)
-	}
 	if drafts+rejected > 0 {
 		inlineRow(markup, tb.Btn{
 			Text: fmt.Sprintf("📨 Request approval (%d)", drafts+rejected),
@@ -53,10 +67,7 @@ func (h *AdminHandler) showOrgProductsMenu(c tb.Context, comp *services.Company)
 		tb.Btn{Text: "↩ Back", Data: "org:" + short + ":view"},
 		homeButton(),
 	)
-
-	return c.Send(fmt.Sprintf("📦 *Products — %s*\n\n%d in the catalogue.\n"+
-		"Create one by hand, import a file, or edit what is already there.",
-		escapeMD(profile.Name), profile.ProductCount), markup, tb.ModeMarkdown)
+	return markup
 }
 
 // showOrgImport explains the file flow and points at the template. The active
@@ -72,13 +83,13 @@ func (h *AdminHandler) showOrgImport(c tb.Context, comp *services.Company) error
 		tb.Btn{Text: "📊 Excel template", Data: "tpl:products:xlsx"},
 	)
 	inlineRow(markup,
+		tb.Btn{Text: "📋 Paste products", Data: "orgp:" + short + ":paste"},
 		tb.Btn{Text: "✍️ Add one by hand", Data: "orgpc:" + short},
-		tb.Btn{Text: "↩ Back", Data: "orgp:" + short},
 	)
+	inlineRow(markup, tb.Btn{Text: "↩ Back", Data: "orgp:" + short})
 	return c.Send(fmt.Sprintf("📥 *Import products for %s*\n\n"+
-		"1. Download a template and fill it in.\n"+
-		"2. Attach the file here.\n\n"+
-		"I will show every row and what it would change before anything is written.\n\n"+
+		"Paste a numbered list, download a template, or add one product by hand.\n\n"+
+		"Everything is shown to you before anything is written.\n\n"+
 		"A row needs a generic name, an equipment name or a brand.\n"+
 		"Product images are added later from Edit products → product → Add product image.",
 		escapeMD(comp.Name)), markup, tb.ModeMarkdown)
@@ -106,9 +117,12 @@ func (h *AdminHandler) showOrgProductsList(c tb.Context, comp *services.Company,
 		markup := &tb.ReplyMarkup{}
 		inlineRow(markup,
 			tb.Btn{Text: "➕ Create product", Data: "orgp:" + short + ":new"},
-			tb.Btn{Text: "📥 Import file", Data: "orgp:" + short + ":import"},
+			tb.Btn{Text: "📋 Paste products", Data: "orgp:" + short + ":paste"},
 		)
-		inlineRow(markup, tb.Btn{Text: "↩ Back", Data: "orgp:" + short})
+		inlineRow(markup,
+			tb.Btn{Text: "📥 Import file", Data: "orgp:" + short + ":import"},
+			tb.Btn{Text: "↩ Back", Data: "orgp:" + short},
+		)
 		text := "📦 *" + escapeMD(comp.Name) + "* has no products yet."
 		if offset > 0 {
 			return h.showOrgProductsList(c, comp, 0)
@@ -117,12 +131,12 @@ func (h *AdminHandler) showOrgProductsList(c tb.Context, comp *services.Company,
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "✏️ *%s — products* — %s\n\nTap a product to edit it.", escapeMD(comp.Name), page.Range())
+	fmt.Fprintf(&sb, "✏️ *%s — products* — %s\n\nTap a product to open its original text.", escapeMD(comp.Name), page.Range())
 
 	markup := &tb.ReplyMarkup{}
 	for _, p := range page.Items {
 		inlineRow(markup,
-			tb.Btn{Text: truncateLabel(p.Name), Data: "prde:" + services.ShortID(p.ID) + ":menu"},
+			tb.Btn{Text: truncateLabel(p.Name), Data: "prde:" + services.ShortID(p.ID) + ":raw"},
 			tb.Btn{Text: "🗑 Delete", Data: "prdd:" + services.ShortID(p.ID)},
 		)
 	}
@@ -144,9 +158,12 @@ func (h *AdminHandler) showOrgProductsList(c tb.Context, comp *services.Company,
 	}
 	inlineRow(markup,
 		tb.Btn{Text: "➕ Create product", Data: "orgp:" + short + ":new"},
-		tb.Btn{Text: "📥 Import", Data: "orgp:" + short + ":import"},
+		tb.Btn{Text: "📋 Paste products", Data: "orgp:" + short + ":paste"},
 	)
-	inlineRow(markup, tb.Btn{Text: "↩ Back", Data: "orgp:" + short})
+	inlineRow(markup,
+		tb.Btn{Text: "📥 Import", Data: "orgp:" + short + ":import"},
+		tb.Btn{Text: "↩ Back", Data: "orgp:" + short},
+	)
 	return SendChunked(c, sb.String(), markup, tb.ModeMarkdown)
 }
 
@@ -162,6 +179,7 @@ var productEditFields = []productEditField{
 	{key: "product_type", label: "Type", value: func(p *services.MedicineListItem) string {
 		return services.ProductTypeLabel(p.ProductType)
 	}},
+	{key: "name", label: "Name", value: func(p *services.MedicineListItem) string { return p.Name }},
 	{key: "generic_name", label: "Generic", value: func(p *services.MedicineListItem) string { return p.GenericName }},
 	{key: "equipment_name", label: "Equipment", value: func(p *services.MedicineListItem) string { return p.EquipmentName }},
 	{key: "brand", label: "Brand", value: func(p *services.MedicineListItem) string { return p.Brand }},
@@ -175,6 +193,9 @@ var productEditFields = []productEditField{
 		return p.ExpiryDate.Format("2006-01-02")
 	}},
 	{key: "origin_country", label: "Origin", value: func(p *services.MedicineListItem) string { return p.OriginCountry }},
+	{key: "manufacturer", label: "Manufacturer", value: func(p *services.MedicineListItem) string { return p.Manufacturer }},
+	{key: "pack_size", label: "Pack size", value: func(p *services.MedicineListItem) string { return p.PackSize }},
+	{key: "notes", label: "Notes", value: func(p *services.MedicineListItem) string { return p.Notes }},
 	{key: "price", label: "Price", value: func(p *services.MedicineListItem) string { return services.PriceText(p.Price) }},
 	{key: "bulk_price", label: "Bulk price", value: func(p *services.MedicineListItem) string {
 		if p.BulkPrice == 0 {
@@ -239,6 +260,7 @@ func (h *AdminHandler) showProductEditMenu(c tb.Context, product *services.Medic
 			inlineRow(markup, tb.Btn{Text: "📨 Request approval", Data: "prde:" + short + ":request"})
 		}
 	}
+	inlineRow(markup, tb.Btn{Text: "📄 Original text", Data: "prde:" + short + ":raw"})
 	inlineRow(markup,
 		tb.Btn{Text: "📷 Add product image", Data: "prd:" + short + ":img"},
 		tb.Btn{Text: "🗑 Delete", Data: "prdd:" + short},
@@ -387,6 +409,15 @@ func (h *AdminHandler) handleProductEditFieldStep(c tb.Context, ctx context.Cont
 // message that names the field.
 func validateProductEditValue(key, value string) (string, error) {
 	switch key {
+	case "name":
+		v := strings.TrimSpace(value)
+		if v == "" {
+			return "", fmt.Errorf("name cannot be empty")
+		}
+		if utf8.RuneCountInString(v) > 200 {
+			return "", fmt.Errorf("name is too long (max 200 characters)")
+		}
+		return v, nil
 	case "product_type":
 		if !services.ValidProductType(strings.ToLower(value)) {
 			return "", fmt.Errorf("type must be medicine, equipment or general")
@@ -406,10 +437,11 @@ func validateProductEditValue(key, value string) (string, error) {
 		}
 		return value, nil
 	case "price", "bulk_price":
-		if _, ok := parseStrictNumber(value); !ok {
-			return "", fmt.Errorf("%s must be a number", key)
+		n, ok := parseStrictNumber(value)
+		if !ok || n < 0 {
+			return "", fmt.Errorf("%s must be a non-negative number", key)
 		}
-		return value, nil
+		return strconv.FormatFloat(n, 'f', -1, 64), nil
 	case "stock_qty", "bulk_min_qty", "units_per_box", "boxes_per_carton":
 		n, ok := parseStrictNumber(value)
 		if !ok || n < 0 || n != float64(int(n)) {
@@ -417,7 +449,7 @@ func validateProductEditValue(key, value string) (string, error) {
 		}
 		return fmt.Sprintf("%d", int(n)), nil
 	}
-	if len(value) > 300 {
+	if utf8.RuneCountInString(value) > 300 {
 		return "", fmt.Errorf("that is too long (max 300 characters)")
 	}
 	return value, nil
@@ -454,6 +486,16 @@ func (h *AdminHandler) applyProductEdit(ctx context.Context, userID int64, state
 			return fmt.Errorf("that would leave the product without a name")
 		}
 		updates["name"] = name
+	}
+
+	if raw, err := h.supabase.ProductRawText(ctx, product.ID); err == nil && strings.TrimSpace(raw) != "" {
+		patched := services.PatchRawField(raw, key, value)
+		if name, ok := updates["name"]; ok {
+			patched = services.PatchRawField(patched, "name", name)
+		}
+		if patched != raw && utf8.RuneCountInString(patched) <= maxRawBlockChars {
+			updates["raw_text"] = patched
+		}
 	}
 
 	_, err = h.supabase.UpdateProduct(ctx, product.CompanyID, product.ID, userID, updates)
@@ -528,6 +570,20 @@ func (h *AdminHandler) handleOrgProductsCallback(c tb.Context, data string) erro
 			return err
 		}
 		return h.startProductCreate(c, services.ShortID(comp.ID))
+	case action == "paste":
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.startProductPaste(c, comp)
+	case action == "view":
+		offset := 0
+		if len(parts) > 3 {
+			offset = services.ParseIntDefault(parts[3], 0)
+		}
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.showOrgProductCatalogue(c, comp, offset)
 	case action == "import":
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
@@ -597,6 +653,9 @@ func (h *AdminHandler) handleProductEditCallback(c tb.Context, data string) erro
 	}
 	if action == "menu" || action == "" {
 		return h.showProductEditMenu(c, product)
+	}
+	if action == "raw" {
+		return h.showProductRaw(c, product)
 	}
 	if action == "request" {
 		return h.requestProductPromotion(c, product)

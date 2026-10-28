@@ -147,11 +147,35 @@ func (h *AdminHandler) resumeOnboarding(c tb.Context, ctx context.Context) error
 			setupQuestionKeyboard(state.Step), tb.ModeMarkdown)
 
 	case fsm.StateProductCreate:
-		if state.Step >= len(productCreateFields) {
-			return h.finishProductCreate(c, ctx, userID)
+		if productWizardType(state.Data["product_type"]) == "" || state.Step <= 0 {
+			return h.showProductQuestion(c, ctx, userID, state, 0)
+		}
+		if state.Step >= productReviewStep {
+			return h.showProductReview(c, ctx, userID, state)
 		}
 		return c.Send("⏯ Continuing the product builder.\n\n"+
-			nextProductQuestion(state.Step, state.Step), productQuestionKeyboard(state), tb.ModeMarkdown)
+			productQuestionPrompt(state.Data["product_type"], state.Step),
+			productQuestionKeyboard(state), tb.ModeMarkdown)
+
+	case fsm.StateProductReview:
+		return h.showProductReview(c, ctx, userID, state)
+
+	case fsm.StateProductPaste:
+		short := state.Data["org_short"]
+		return c.Send("⏯ The paste session is still open. Send the product blocks again.\n\n"+
+			"Nothing was saved from the previous message.",
+			productCancelMarkup(short), tb.ModeMarkdown)
+
+	case fsm.StateProductRawEdit:
+		product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+		if err != nil {
+			return h.resumeIncompleteProfile(c, ctx)
+		}
+		raw := state.Data["raw_new_text"]
+		if raw == "" {
+			raw = state.Data["raw_original"]
+		}
+		return h.sendRawEditorPrompt(c, product, raw, state.Data["raw_mode"])
 
 	case fsm.StateProductImage:
 		return h.promptProductImage(c, state.Data["product_name"])
@@ -604,6 +628,12 @@ func (h *AdminHandler) HandleText(c tb.Context) error {
 		return h.handleOrgSetupStep(c, c.Text())
 	case fsm.StateProductCreate:
 		return h.handleProductCreateStep(c, c.Text())
+	case fsm.StateProductReview:
+		return h.handleProductReviewText(c, c.Text())
+	case fsm.StateProductPaste:
+		return h.HandleProductPasteText(c)
+	case fsm.StateProductRawEdit:
+		return h.HandleProductRawEditText(c)
 	case fsm.StateProductImage:
 		return h.handleProductImageText(c, c.Text())
 	case fsm.StateOrgEditField:

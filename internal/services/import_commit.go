@@ -133,12 +133,13 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 			INSERT INTO medicines (
 			  company_id, name, normalised_name, category, unit, price, stock_qty,
 			  expiry_date, notes, brand, generic_name, strength, dosage_form,
-			  manufacturer, pack_size, rx_required, stock_updated_at,
-			  product_type, equipment_name, equipment_info, origin_country,
-			  bulk_price, bulk_min_qty, units_per_box, boxes_per_carton
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now(),
-			          $17,$18,$19,$20,$21,$22,$23,$24)
-		`, companyID, stringOf(row.Payload["name"]), row.Key,
+				  manufacturer, pack_size, rx_required, stock_updated_at,
+				  product_type, equipment_name, equipment_info, origin_country,
+				  bulk_price, bulk_min_qty, units_per_box, boxes_per_carton,
+				  raw_text
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, now(),
+				          $17,$18,$19,$20,$21,$22,$23,$24,$25)
+			`, companyID, stringOf(row.Payload["name"]), row.Key,
 			stringOf(row.Payload["category"]), stringOf(row.Payload["unit"]),
 			floatOf(row.Payload["price"]), intOf(row.Payload["stock_qty"]),
 			dateOf(row.Payload["expiry_date"]), stringOf(row.Payload["notes"]),
@@ -149,7 +150,8 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 			productType, stringOf(row.Payload["equipment_name"]),
 			stringOf(row.Payload["equipment_info"]), stringOf(row.Payload["origin_country"]),
 			floatOf(row.Payload["bulk_price"]), intOf(row.Payload["bulk_min_qty"]),
-			intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]))
+			intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]),
+			rawStringOf(row.Payload["raw_text"]))
 		return err
 	}
 
@@ -162,11 +164,12 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 		       expiry_date = $8, notes = $9, brand = $10, generic_name = $11,
 		       strength = $12, dosage_form = $13, manufacturer = $14, pack_size = $15,
 		       rx_required = $16, normalised_name = $2, stock_updated_at = now(),
-		       product_type = $17, equipment_name = $18, equipment_info = $19,
-		       origin_country = $20, bulk_price = $21, bulk_min_qty = $22,
-		       units_per_box = $23, boxes_per_carton = $24
-		 WHERE company_id = $1 AND normalised_name = $2
-	`, companyID, row.Key,
+			       product_type = $17, equipment_name = $18, equipment_info = $19,
+			       origin_country = $20, bulk_price = $21, bulk_min_qty = $22,
+			       units_per_box = $23, boxes_per_carton = $24,
+			       raw_text = CASE WHEN $25 <> '' THEN $25 ELSE raw_text END
+			 WHERE company_id = $1 AND normalised_name = $2
+		`, companyID, row.Key,
 		stringOf(row.Payload["name"]), stringOf(row.Payload["category"]),
 		stringOf(row.Payload["unit"]), floatOf(row.Payload["price"]),
 		intOf(row.Payload["stock_qty"]), dateOf(row.Payload["expiry_date"]),
@@ -177,7 +180,8 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 		productType, stringOf(row.Payload["equipment_name"]),
 		stringOf(row.Payload["equipment_info"]), stringOf(row.Payload["origin_country"]),
 		floatOf(row.Payload["bulk_price"]), intOf(row.Payload["bulk_min_qty"]),
-		intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]))
+		intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]),
+		rawStringOf(row.Payload["raw_text"]))
 	return err
 }
 
@@ -317,11 +321,12 @@ func restoreImportedRow(ctx context.Context, tx txRunner, companyID, kind string
 			   SET name = $3, category = $4, unit = $5, price = $6, stock_qty = $7,
 			       expiry_date = $8, notes = $9, brand = $10, generic_name = $11,
 			       strength = $12, dosage_form = $13, manufacturer = $14, pack_size = $15,
-			       rx_required = $16, product_type = $17, equipment_name = $18,
-			       equipment_info = $19, origin_country = $20, bulk_price = $21,
-			       bulk_min_qty = $22, units_per_box = $23, boxes_per_carton = $24
-			 WHERE company_id = $1 AND normalised_name = $2
-		`, companyID, row.Key,
+				       rx_required = $16, product_type = $17, equipment_name = $18,
+				       equipment_info = $19, origin_country = $20, bulk_price = $21,
+				       bulk_min_qty = $22, units_per_box = $23, boxes_per_carton = $24,
+				       raw_text = $25
+				 WHERE company_id = $1 AND normalised_name = $2
+			`, companyID, row.Key,
 			stringOf(row.Previous["name"]), stringOf(row.Previous["category"]),
 			stringOf(row.Previous["unit"]), floatOf(row.Previous["price"]),
 			intOf(row.Previous["stock_qty"]), dateOf(row.Previous["expiry_date"]),
@@ -332,7 +337,8 @@ func restoreImportedRow(ctx context.Context, tx txRunner, companyID, kind string
 			productType, stringOf(row.Previous["equipment_name"]),
 			stringOf(row.Previous["equipment_info"]), stringOf(row.Previous["origin_country"]),
 			floatOf(row.Previous["bulk_price"]), intOf(row.Previous["bulk_min_qty"]),
-			intOf(row.Previous["units_per_box"]), intOf(row.Previous["boxes_per_carton"]))
+			intOf(row.Previous["units_per_box"]), intOf(row.Previous["boxes_per_carton"]),
+			rawStringOf(row.Previous["raw_text"]))
 		return err
 	case ImportContacts:
 		_, err := tx.Exec(ctx, `

@@ -13,14 +13,14 @@ func (h *AdminHandler) startProductSearch(c tb.Context) error {
 	if err := h.fsm.SetState(context.Background(), c.Sender().ID, fsm.StateProductSearch, nil, 0); err != nil {
 		return c.Send("❌ Could not start the search.")
 	}
-	return c.Send("🔍 *Product search*\n\nSend a product name, brand, generic name, manufacturer or equipment name.",
+	return c.Send("🔍 *Product search*\n\nSend a product name, brand, generic name, manufacturer, equipment name, or text from a pasted product.",
 		adminPromptKeyboard(""), tb.ModeMarkdown)
 }
 
 func (h *AdminHandler) HandleProductSearchText(c tb.Context, text string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return c.Send("Send a product name, brand, generic name, manufacturer or equipment name.",
+		return c.Send("Send a product name, brand, generic name, manufacturer, equipment name, or text from a pasted product.",
 			adminPromptKeyboard(""), tb.ModeMarkdown)
 	}
 	if err := h.fsm.SetState(context.Background(), c.Sender().ID, fsm.StateProductSearch,

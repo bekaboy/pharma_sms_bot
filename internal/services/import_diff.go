@@ -15,6 +15,14 @@ import (
 
 // StageProductImports diffs a parsed catalogue against an organisation's products.
 func (c *SupabaseClient) StageProductImports(ctx context.Context, companyID, fileName string, medicines []Medicine, byAdmin int64) (*ImportBatch, error) {
+	return c.stageProductImports(ctx, companyID, fileName, medicines, byAdmin, 2)
+}
+
+func (c *SupabaseClient) StagePastedProductImports(ctx context.Context, companyID string, medicines []Medicine, byAdmin int64) (*ImportBatch, error) {
+	return c.stageProductImports(ctx, companyID, "Pasted products", medicines, byAdmin, 1)
+}
+
+func (c *SupabaseClient) stageProductImports(ctx context.Context, companyID, fileName string, medicines []Medicine, byAdmin int64, firstRow int) (*ImportBatch, error) {
 	existing, err := c.existingProductState(ctx, companyID)
 	if err != nil {
 		return nil, err
@@ -23,7 +31,7 @@ func (c *SupabaseClient) StageProductImports(ctx context.Context, companyID, fil
 	rows := make([]ImportRow, 0, len(medicines))
 	for i, m := range medicines {
 		row := ImportRow{
-			RowNumber: i + 2, // 1-based, plus the header
+			RowNumber: i + firstRow,
 			Key:       NormalizeProductName(m.Name),
 			Payload:   productPayload(m),
 		}
@@ -104,7 +112,7 @@ func (c *SupabaseClient) existingProductState(ctx context.Context, companyID str
 		       COALESCE(equipment_name,''), COALESCE(equipment_info,''),
 		       COALESCE(origin_country,''), COALESCE(bulk_price,0),
 		       COALESCE(bulk_min_qty,0), COALESCE(units_per_box,0),
-		       COALESCE(boxes_per_carton,0)
+		       COALESCE(boxes_per_carton,0), COALESCE(raw_text,'')
 		  FROM medicines WHERE company_id = $1
 	`, companyID)
 	if err != nil {
@@ -123,7 +131,7 @@ func (c *SupabaseClient) existingProductState(ctx context.Context, companyID str
 			&expiry, &m.Notes, &m.Brand, &m.GenericName, &m.Strength, &m.DosageForm,
 			&m.Manufacturer, &m.PackSize, &rxNeeded, &m.ProductType,
 			&m.EquipmentName, &m.EquipmentInfo, &m.OriginCountry, &m.BulkPrice,
-			&m.BulkMinQty, &m.UnitsPerBox, &m.BoxesPerCarton); err != nil {
+			&m.BulkMinQty, &m.UnitsPerBox, &m.BoxesPerCarton, &m.RawText); err != nil {
 			return nil, err
 		}
 		m.ExpiryDate = expiry
@@ -190,6 +198,7 @@ func productPayload(m Medicine) map[string]any {
 		"bulk_min_qty":     m.BulkMinQty,
 		"units_per_box":    m.UnitsPerBox,
 		"boxes_per_carton": m.BoxesPerCarton,
+		"raw_text":         m.RawText,
 	}
 	if m.ExpiryDate != nil {
 		p["expiry_date"] = m.ExpiryDate.Format("2006-01-02")
@@ -235,7 +244,13 @@ func productPayloadEqual(stored, incoming map[string]any) bool {
 	if !strings.EqualFold(normaliseScalar(stored["rx_required"]), normaliseScalar(incoming["rx_required"])) {
 		return false
 	}
-	return normaliseScalar(stored["expiry_date"]) == normaliseScalar(incoming["expiry_date"])
+	if normaliseScalar(stored["expiry_date"]) != normaliseScalar(incoming["expiry_date"]) {
+		return false
+	}
+	if incomingRaw := rawStringOf(incoming["raw_text"]); strings.TrimSpace(incomingRaw) != "" {
+		return rawStringOf(stored["raw_text"]) == incomingRaw
+	}
+	return true
 }
 
 func contactPayloadEqual(stored, incoming map[string]any) bool {

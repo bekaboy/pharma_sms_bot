@@ -229,7 +229,7 @@ func productListMarkup(spec productListSpec, page services.Page[services.Medicin
 func (h *AdminHandler) handleProductFind(c tb.Context) error {
 	a := args(c)
 	if len(a) == 0 {
-		return c.Send("Usage: `/product find <name|brand|generic|manufacturer>`")
+		return c.Send("Usage: `/product find <name|brand|generic|manufacturer|pasted text>`")
 	}
 	return h.searchProducts(c, strings.Join(a, " "))
 }
@@ -245,11 +245,7 @@ func (h *AdminHandler) searchProductsPage(c tb.Context, search string, offset in
 func (h *AdminHandler) renderProductSearch(c tb.Context, search string, offset int, paged bool) error {
 	ctx := context.Background()
 
-	page, err := h.supabase.FindProducts(ctx, services.ProductQuery{
-		Search: search,
-		Offset: offset,
-		Limit:  callbackPageSize,
-	})
+	page, err := h.supabase.SearchProducts(ctx, search, offset, callbackPageSize)
 	if err != nil {
 		return Screen{Text: "❌ Search failed.", Markup: errorButtons(dashProductSearch)}.Send(c)
 	}
@@ -263,17 +259,21 @@ func (h *AdminHandler) renderProductSearch(c tb.Context, search string, offset i
 		}.Send(c)
 	}
 
+	heading := "Exact matches"
+	if page.Items[0].MatchKind == "closest" {
+		heading = "Closest matches"
+	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "🔍 *%q* — %s\n\n", escapeMD(search), page.Range())
+	fmt.Fprintf(&sb, "🔍 *%q* — %s — %s\n\n", escapeMD(search), heading, page.Range())
 	for _, p := range page.Items {
-		sb.WriteString(productSearchLine(p))
+		sb.WriteString(productSearchLine(p, search))
 	}
 	return SendChunked(c, sb.String(), productSearchMarkup(page, paged), tb.ModeMarkdown)
 }
 
-func productSearchLine(p services.MedicineListItem) string {
+func productSearchLine(p services.ProductSearchResult, search string) string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "*%s*\n   %s", productLabel(p), escapeMD(p.CompanyName))
+	fmt.Fprintf(&sb, "*%s*\n   %s", productLabel(p.MedicineListItem), escapeMD(p.CompanyName))
 	if location := strings.TrimSpace(p.CompanyLocation); location != "" {
 		fmt.Fprintf(&sb, " · %s", escapeMD(location))
 	}
@@ -289,15 +289,62 @@ func productSearchLine(p services.MedicineListItem) string {
 	if stock == "" {
 		stock = "out of stock"
 	}
-	fmt.Fprintf(&sb, "   %s · %s\n   `%s`\n\n", price, stock, services.ShortID(p.ID))
+	fmt.Fprintf(&sb, "   %s · %s\n   `%s`\n", price, stock, services.ShortID(p.ID))
+	if snippet := rawTextMatchSnippet(p, search); snippet != "" {
+		fmt.Fprintf(&sb, "   📝 %s\n", escapeMD(snippet))
+	}
+	sb.WriteString("\n")
 	return sb.String()
 }
 
-func productSearchMarkup(page services.Page[services.MedicineListItem], paged bool) *tb.ReplyMarkup {
+func rawTextMatchSnippet(p services.ProductSearchResult, search string) string {
+	search = strings.TrimSpace(search)
+	if search == "" || strings.TrimSpace(p.RawText) == "" {
+		return ""
+	}
+	needle := strings.ToLower(search)
+	for _, field := range []string{p.Name, p.Brand, p.GenericName, p.Manufacturer, p.EquipmentName, p.EquipmentInfo} {
+		if strings.Contains(strings.ToLower(field), needle) {
+			return ""
+		}
+	}
+	return snippetAround(p.RawText, search, 200)
+}
+
+func snippetAround(text, search string, limit int) string {
+	flat := strings.Join(strings.Fields(text), " ")
+	runes := []rune(flat)
+	if len(runes) <= limit {
+		return flat
+	}
+	idx := strings.Index(strings.ToLower(flat), strings.ToLower(search))
+	if idx < 0 {
+		return string(runes[:limit]) + "…"
+	}
+	start := len([]rune(flat[:idx])) - limit/3
+	if start < 0 {
+		start = 0
+	}
+	end := start + limit
+	if end > len(runes) {
+		end = len(runes)
+		start = max(0, end-limit)
+	}
+	out := string(runes[start:end])
+	if start > 0 {
+		out = "…" + out
+	}
+	if end < len(runes) {
+		out += "…"
+	}
+	return out
+}
+
+func productSearchMarkup(page services.Page[services.ProductSearchResult], paged bool) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	for _, p := range page.Items {
 		inlineRow(markup,
-			tb.Btn{Text: "📦 " + truncateLabel(p.Name), Data: "prde:" + services.ShortID(p.ID) + ":menu"},
+			tb.Btn{Text: "📦 " + truncateLabel(p.Name), Data: "prde:" + services.ShortID(p.ID) + ":raw"},
 			tb.Btn{Text: "🏢 " + truncateLabel(p.CompanyName), Data: "org:" + services.ShortID(p.CompanyID) + ":view"},
 		)
 	}
@@ -542,6 +589,9 @@ func (h *AdminHandler) showProductDetail(c tb.Context, p *services.MedicineListI
 		tb.Btn{Text: "✏️ Edit", Data: fmt.Sprintf("%s:%s:edit", cbProductItem, short)},
 		tb.Btn{Text: "🖼 Add product image", Data: fmt.Sprintf("%s:%s:img", cbProductItem, short)},
 	)
+	if raw, err := h.supabase.ProductRawText(context.Background(), p.ID); err == nil && strings.TrimSpace(raw) != "" {
+		inlineRow(markup, tb.Btn{Text: "📄 Original text", Data: "prde:" + short + ":raw"})
+	}
 	inlineRow(markup,
 		tb.Btn{Text: "🗑 Delete", Data: fmt.Sprintf("%s:%s:del", cbProductItem, short)},
 	)

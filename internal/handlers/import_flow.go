@@ -131,7 +131,7 @@ func (h *AdminHandler) stageProducts(c tb.Context, ctx context.Context, company 
 	}
 	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(company.ID))
 
-	return h.sendImportPreview(c, ctx, company, batch, parsed.Rejected)
+	return h.sendImportPreview(c, ctx, company, batch, parsed.Rejected, nil)
 }
 
 func (h *AdminHandler) stageContacts(c tb.Context, ctx context.Context, company *services.Company, fileName, payload string) error {
@@ -149,11 +149,11 @@ func (h *AdminHandler) stageContacts(c tb.Context, ctx context.Context, company 
 	}
 	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(company.ID))
 
-	return h.sendImportPreview(c, ctx, company, batch, parsed.Rejected)
+	return h.sendImportPreview(c, ctx, company, batch, parsed.Rejected, nil)
 }
 
 // sendImportPreview shows what the import would do.
-func (h *AdminHandler) sendImportPreview(c tb.Context, ctx context.Context, company *services.Company, batch *services.ImportBatch, rejected []importer.RowError) error {
+func (h *AdminHandler) sendImportPreview(c tb.Context, ctx context.Context, company *services.Company, batch *services.ImportBatch, rejected, warnings []importer.RowError) error {
 	kind := "products"
 	if batch.Kind == services.ImportContacts {
 		kind = "contacts"
@@ -196,6 +196,20 @@ func (h *AdminHandler) sendImportPreview(c tb.Context, ctx context.Context, comp
 				break
 			}
 			fmt.Fprintf(&sb, "  • line %d: %s\n", r.Row, r.Msg)
+		}
+	}
+	if len(warnings) > 0 {
+		sb.WriteString("\n*Warnings — these fields were left unset:*\n")
+		for i, w := range warnings {
+			if i >= 4 {
+				fmt.Fprintf(&sb, "  …and %d more\n", len(warnings)-4)
+				break
+			}
+			if w.Field != "" {
+				fmt.Fprintf(&sb, "  • block %d: %s: %s\n", w.Row, w.Field, w.Msg)
+			} else {
+				fmt.Fprintf(&sb, "  • block %d: %s\n", w.Row, w.Msg)
+			}
 		}
 	}
 

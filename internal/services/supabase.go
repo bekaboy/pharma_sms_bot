@@ -219,6 +219,8 @@ type Medicine struct {
 	BulkMinQty     int     `json:"bulk_min_qty"`
 	UnitsPerBox    int     `json:"units_per_box"`
 	BoxesPerCarton int     `json:"boxes_per_carton"`
+
+	RawText string `json:"-"`
 }
 
 // adminMedicineColumns and scanMedicine keep the catalogue list and the

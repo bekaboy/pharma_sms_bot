@@ -40,6 +40,70 @@ func ParseDate(raw string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%q is not a date; use YYYY-MM-DD", raw)
 }
 
+func ParseExpiry(raw string) (time.Time, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return time.Time{}, fmt.Errorf("expiry is empty")
+	}
+	v = strings.TrimSpace(strings.TrimLeft(v, "⏰📅"))
+	lower := strings.ToLower(v)
+	for _, label := range []string{"expiry:", "exp:"} {
+		if strings.HasPrefix(lower, label) {
+			v = strings.TrimSpace(v[len(label):])
+			break
+		}
+	}
+	if v == "" {
+		return time.Time{}, fmt.Errorf("expiry is empty")
+	}
+
+	parts := splitExpiryRange(v)
+	var earliest time.Time
+	for _, part := range parts {
+		t, err := parseExpiryPart(part)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+	return earliest, nil
+}
+
+func splitExpiryRange(v string) []string {
+	replacer := strings.NewReplacer("–", "|", "—", "|", " to ", "|", " until ", "|", " - ", "|")
+	v = replacer.Replace(v)
+	parts := strings.Split(v, "|")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return []string{v}
+	}
+	return out
+}
+
+func parseExpiryPart(v string) (time.Time, error) {
+	v = strings.TrimSpace(v)
+	if t, err := time.Parse("2006-01-02", v); err == nil {
+		return t, nil
+	}
+	for _, layout := range []string{"01/2006", "1/2006", "2006-01", "2006/01", "01-2006", "1-2006"} {
+		if t, err := time.Parse(layout, v); err == nil {
+			return endOfMonth(t.Year(), t.Month()), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("%q is not an expiry; use MM/YYYY", v)
+}
+
+func endOfMonth(year int, month time.Month) time.Time {
+	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC)
+}
+
 // FormatDatePtr renders an optional date for display, returning "" for nil so
 // callers can treat "absent" and "empty" identically.
 func FormatDatePtr(t *time.Time) string {

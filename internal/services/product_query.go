@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -16,6 +17,7 @@ import (
 type ProductQuery struct {
 	Search      string
 	CompanyID   string
+	ProductIDs  []string
 	Category    string
 	DosageForm  string
 	InStockOnly bool
@@ -46,6 +48,10 @@ func (c *SupabaseClient) FindProducts(ctx context.Context, q ProductQuery) (Page
 	if id := strings.TrimSpace(q.CompanyID); id != "" {
 		args = append(args, id)
 		where = append(where, fmt.Sprintf("m.company_id = $%d", len(args)))
+	}
+	if len(q.ProductIDs) > 0 {
+		args = append(args, q.ProductIDs)
+		where = append(where, fmt.Sprintf("m.id = ANY($%d)", len(args)))
 	}
 	if v := strings.TrimSpace(q.Category); v != "" {
 		args = append(args, v)
@@ -79,15 +85,18 @@ func (c *SupabaseClient) FindProducts(ctx context.Context, q ProductQuery) (Page
 		where = append(where, fmt.Sprintf(
 			"(m.name ILIKE $%d ESCAPE '\\' OR m.brand ILIKE $%d ESCAPE '\\'"+
 				" OR m.generic_name ILIKE $%d ESCAPE '\\' OR m.manufacturer ILIKE $%d ESCAPE '\\'"+
-				" OR m.equipment_name ILIKE $%d ESCAPE '\\')",
-			p, p, p, p, p))
+				" OR m.equipment_name ILIKE $%d ESCAPE '\\' OR m.equipment_info ILIKE $%d ESCAPE '\\'"+
+				" OR m.raw_text ILIKE $%d ESCAPE '\\')",
+			p, p, p, p, p, p, p))
 	}
 
 	clause := strings.Join(where, " AND ")
 
 	var total int
 	if err := c.pool.QueryRow(ctx,
-		`SELECT count(*) FROM medicines m WHERE `+clause, args...,
+		`SELECT count(*) FROM medicines m
+		   JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
+		  WHERE `+clause, args...,
 	).Scan(&total); err != nil {
 		return Page[MedicineListItem]{}, err
 	}
@@ -122,6 +131,168 @@ func (c *SupabaseClient) FindProducts(ctx context.Context, q ProductQuery) (Page
 		return Page[MedicineListItem]{}, err
 	}
 	return NewPage(out, total, offset, limit), nil
+}
+
+type ProductSearchResult struct {
+	MedicineListItem
+	RawText   string  `json:"raw_text,omitempty"`
+	MatchKind string  `json:"match_kind"`
+	Score     float64 `json:"score"`
+}
+
+func (c *SupabaseClient) SearchProducts(ctx context.Context, query string, offset, limit int) (Page[ProductSearchResult], error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return NewPage([]ProductSearchResult{}, 0, offset, limit), nil
+	}
+
+	page, err := c.FindProducts(ctx, ProductQuery{Search: query, Offset: offset, Limit: limit})
+	if err != nil {
+		return Page[ProductSearchResult]{}, err
+	}
+	if !page.Empty() {
+		results, err := c.productSearchResults(ctx, page.Items, "exact", nil)
+		if err != nil {
+			return Page[ProductSearchResult]{}, err
+		}
+		return NewPage(results, page.Total, page.Offset, page.Limit), nil
+	}
+	if offset > 0 || len([]rune(query)) < 3 {
+		return NewPage([]ProductSearchResult{}, page.Total, page.Offset, page.Limit), nil
+	}
+
+	scores, err := c.closestProductScores(ctx, query, 8)
+	if err != nil {
+		return Page[ProductSearchResult]{}, err
+	}
+	if len(scores) == 0 {
+		return NewPage([]ProductSearchResult{}, 0, 0, 8), nil
+	}
+
+	ids := make([]string, 0, len(scores))
+	for _, hit := range scores {
+		ids = append(ids, hit.id)
+	}
+	page, err = c.FindProducts(ctx, ProductQuery{ProductIDs: ids, Limit: len(ids)})
+	if err != nil {
+		return Page[ProductSearchResult]{}, err
+	}
+	results, err := c.productSearchResults(ctx, page.Items, "closest", scores)
+	if err != nil {
+		return Page[ProductSearchResult]{}, err
+	}
+	return NewPage(results, len(results), 0, 8), nil
+}
+
+type productScore struct {
+	id    string
+	score float64
+}
+
+func (c *SupabaseClient) closestProductScores(ctx context.Context, query string, limit int) ([]productScore, error) {
+	rows, err := c.pool.Query(ctx, `
+		SELECT m.id,
+		       GREATEST(
+		         similarity(m.name, $1),
+		         similarity(COALESCE(m.brand,''), $1),
+		         similarity(COALESCE(m.generic_name,''), $1),
+		         similarity(COALESCE(m.equipment_info,''), $1),
+		         similarity(COALESCE(m.raw_text,''), $1)
+		       ) AS score
+		  FROM medicines m
+		  JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
+		 WHERE similarity(m.name, $1) >= $2
+		    OR similarity(COALESCE(m.brand,''), $1) >= $2
+		    OR similarity(COALESCE(m.generic_name,''), $1) >= $2
+		    OR similarity(COALESCE(m.equipment_info,''), $1) >= $2
+		    OR similarity(COALESCE(m.raw_text,''), $1) >= $2
+		 ORDER BY score DESC, m.name
+		 LIMIT $3
+	`, query, 0.15, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []productScore
+	for rows.Next() {
+		var hit productScore
+		if err := rows.Scan(&hit.id, &hit.score); err != nil {
+			return nil, err
+		}
+		out = append(out, hit)
+	}
+	return out, rows.Err()
+}
+
+func (c *SupabaseClient) productSearchResults(ctx context.Context, items []MedicineListItem, kind string, scores []productScore) ([]ProductSearchResult, error) {
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	raws, err := c.RawTextsForProducts(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	scoreByID := make(map[string]float64, len(scores))
+	for _, hit := range scores {
+		scoreByID[hit.id] = hit.score
+	}
+
+	out := make([]ProductSearchResult, 0, len(items))
+	for _, item := range items {
+		score := 1.0
+		if kind == "closest" {
+			score = scoreByID[item.ID]
+		}
+		out = append(out, ProductSearchResult{
+			MedicineListItem: item,
+			RawText:          raws[item.ID],
+			MatchKind:        kind,
+			Score:            score,
+		})
+	}
+	if kind == "closest" {
+		sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	}
+	return out, nil
+}
+
+func (c *SupabaseClient) ProductRawText(ctx context.Context, productID string) (string, error) {
+	var raw string
+	err := c.pool.QueryRow(ctx, `
+		SELECT COALESCE(raw_text, '') FROM medicines WHERE id = $1
+	`, productID).Scan(&raw)
+	if errors.Is(err, errNoRowsSentinel) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
+func (c *SupabaseClient) RawTextsForProducts(ctx context.Context, productIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(productIDs))
+	if len(productIDs) == 0 {
+		return out, nil
+	}
+	rows, err := c.pool.Query(ctx, `
+		SELECT id, COALESCE(raw_text, '') FROM medicines WHERE id = ANY($1)
+	`, productIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		out[id] = raw
+	}
+	return out, rows.Err()
 }
 
 // ProductByShortID resolves a product from the short id used in callback_data.

@@ -24,6 +24,16 @@ func stringOf(v any) string {
 	return strings.TrimSpace(fmt.Sprint(v))
 }
 
+func rawStringOf(v any) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return fmt.Sprint(v)
+}
+
 func floatOf(v any) float64 {
 	if f, ok := toFloat(v); ok {
 		return f

@@ -88,6 +88,45 @@ func TestProductPayloadEqualIgnoresPadding(t *testing.T) {
 	}
 }
 
+func TestProductPayloadEqualRawTextRules(t *testing.T) {
+	stored := productPayload(Medicine{Name: "Amyn 250 Capsule", RawText: "5. Amyn 250 Capsule"})
+
+	fromCSV := productPayload(Medicine{Name: "Amyn 250 Capsule"})
+	if !productPayloadEqual(stored, fromCSV) {
+		t.Error("empty incoming raw text must not read as a change")
+	}
+
+	newPaste := productPayload(Medicine{Name: "Amyn 250 Capsule", RawText: "6. Amyn 250 Capsule"})
+	if productPayloadEqual(stored, newPaste) {
+		t.Error("different pasted raw text must read as a change")
+	}
+
+	samePaste := productPayload(Medicine{Name: "Amyn 250 Capsule", RawText: "5. Amyn 250 Capsule"})
+	if !productPayloadEqual(stored, samePaste) {
+		t.Error("identical pasted raw text must compare equal")
+	}
+
+	emptyStored := productPayload(Medicine{Name: "Amyn 250 Capsule"})
+	if productPayloadEqual(emptyStored, newPaste) {
+		t.Error("a paste must add raw text to a product that had none")
+	}
+
+	padded := productPayload(Medicine{Name: "Amyn 250 Capsule", RawText: " 5. Amyn 250 Capsule "})
+	if productPayloadEqual(stored, padded) {
+		t.Error("raw text differences must compare exactly, including outer spaces")
+	}
+	whitespaceOnly := productPayload(Medicine{Name: "Amyn 250 Capsule", RawText: "   "})
+	if !productPayloadEqual(stored, whitespaceOnly) {
+		t.Error("whitespace-only incoming raw text must not read as a change")
+	}
+}
+
+func TestRawStringOfPreservesPadding(t *testing.T) {
+	if got := rawStringOf("  5. Amyn  "); got != "  5. Amyn  " {
+		t.Fatalf("rawStringOf trimmed the block: %q", got)
+	}
+}
+
 func TestProductPayloadEqualDetectsFieldChanges(t *testing.T) {
 	base := productPayload(Medicine{Name: "Panadol", Price: 12.5, StockQty: 300,
 		Strength: "500mg", DosageForm: "tablet"})

@@ -93,6 +93,7 @@ func (h *AdminHandler) inOnboarding(c tb.Context) bool {
 	}
 	switch state {
 	case fsm.StateCompanySetup, fsm.StateProductCreate, fsm.StateProductImage, fsm.StateContacts,
+		fsm.StateProductPaste, fsm.StateProductRawEdit, fsm.StateProductReview,
 		fsm.StateOrgEditField, fsm.StateProductEditField, fsm.StateOrgLicenceUpload:
 		return true
 	}

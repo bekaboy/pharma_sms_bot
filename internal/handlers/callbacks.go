@@ -84,6 +84,8 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		}}, true
 	case strings.HasPrefix(data, "prde:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductEditCallback}, true
+	case strings.HasPrefix(data, "praw:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductRawCallback}, true
 	case strings.HasPrefix(data, "prdd:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductDeleteCallback}, true
 	case strings.HasPrefix(data, "ptype:"):
@@ -132,16 +134,14 @@ func (h *CallbackHandler) routeFor(data string) (callbackRoute, bool) {
 		return callbackRoute{admin: true, handler: h.admin.handleTemplateHelpCallback}, true
 	case strings.HasPrefix(data, "pnew:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductNewCallback}, true
-	case strings.HasPrefix(data, "prodform:"):
-		return callbackRoute{admin: true, handler: h.admin.handleDosageFormCallback}, true
 	case strings.HasPrefix(data, "prodskip:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductSkipCallback}, true
 	case strings.HasPrefix(data, "prodcancel:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductCancelCallback}, true
+	case strings.HasPrefix(data, "prodreview:"):
+		return callbackRoute{admin: true, handler: h.admin.handleProductReviewCallback}, true
 	case strings.HasPrefix(data, "ps:"):
 		return callbackRoute{admin: true, handler: h.admin.handleProductSearchPageCallback}, true
-	case strings.HasPrefix(data, "prodjump:"):
-		return callbackRoute{admin: true, handler: h.admin.handleProductJumpCallback}, true
 	case strings.HasPrefix(data, "prodimg:"):
 		return callbackRoute{admin: true, handler: func(c tb.Context, _ string) error {
 			return h.admin.handleProductImageSkipCallback(c)
