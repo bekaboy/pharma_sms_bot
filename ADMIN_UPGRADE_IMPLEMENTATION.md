@@ -851,7 +851,7 @@ Record evidence here. Do not include secrets.
 | 2026-10-28 | Routing/help contract | pass | pass | pending | pending | `/products` owner collision fixed; full batch ids shown for rollback; help/menu/callback/markup tests pass |
 | 2026-10-28 | Staff management | pass | pass | pending | pending | Add prompt now consumes text via `StateStaffAdd`; staff rows open role/remove actions; last-admin demotion/removal blocked; helper tests added |
 | 2026-10-28 | Final code checks | pass | pass | pending | pending | `gofmt` clean; `go test -count=1 ./...`, `go vet ./...`, `go build ./...` pass; help/report copy checked for campaign remnants |
-| 2026-10-28 | Commit and deploy | pass | pass | live | deployed | Commit `89ff272` pushed to `main`; Render deploy `dep-dbh64nd9el5s73dj7lp0` is live; `/health` returned 200 with body `ok` |
+| 2026-10-28 | Commit and deploy | pass | pass | live | deployed | Commit `b545634` pushed to `main`; Render deploy `dep-dbh65s2jnfac73ecmj9g` is live; `/health` returned 200 with body `ok` |
 | 2026-10-28 | Schema cleanup | n/a | n/a | deferred | deferred | User chose to defer campaign table removal until after a verified backup; no `026` migration added |
 |  |  |  |  |  |  |  |
 |  |  |  |  |  |  |  |
