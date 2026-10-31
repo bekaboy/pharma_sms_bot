@@ -27,7 +27,7 @@ func (h *AdminHandler) registerImportRoutes(g tb.MiddlewareFunc) {
 }
 
 func (h *AdminHandler) handleImportHelp(c tb.Context) error {
-	// This used to print all fourteen product columns as a wall of backticked
+	// This used to print all the product columns as a wall of backticked
 	// names for the operator to transcribe by hand. The templates carry the
 	// same information in a form that can be filled in and sent straight back,
 	// so the help now offers those and keeps the full reference one tap away.
@@ -111,8 +111,9 @@ func (h *AdminHandler) stageAttachment(c tb.Context, ctx context.Context, compan
 		return h.stageContacts(c, ctx, company, fileName, payload)
 	default:
 		return c.Send("❌ I could not tell whether this is a product catalogue or a contact list.\n\n" +
-			"A catalogue needs a generic name, equipment name or brand column, " +
-			"plus a price, stock or expiry. A contact list needs `phone_number`.")
+			"A catalogue needs a name, generic name or equipment name column, " +
+			"plus at least one product column such as price, stock, category or notes. " +
+			"A contact list needs `phone_number`.")
 	}
 }
 
@@ -166,6 +167,9 @@ func (h *AdminHandler) sendImportPreview(c tb.Context, ctx context.Context, comp
 	fmt.Fprintf(&sb, "⚪ Unchanged: *%d*\n", batch.Unchanged)
 	if batch.Errors > 0 {
 		fmt.Fprintf(&sb, "⚠️ Unusable: *%d*\n", batch.Errors)
+	}
+	if batch.Kind == services.ImportProducts {
+		sb.WriteString("\nOnly columns present in the file are changed; omitted columns keep their current values.\n")
 	}
 	if len(rejected) > 0 {
 		fmt.Fprintf(&sb, "🚫 Skipped rows: *%d*\n", len(rejected))

@@ -59,6 +59,8 @@ func (r *TextRouter) Handle(c tb.Context) error {
 			return r.admin.HandleProductRawEditText(c)
 		case fsm.StateContacts:
 			return r.admin.HandleContactsText(c, c.Text())
+		case fsm.StateContactsCheck:
+			return r.admin.HandleContactsCheckText(c, c.Text())
 		case fsm.StateOrgSearch:
 			return r.admin.HandleOrgSearchText(c, c.Text())
 		case fsm.StateStaffAdd:

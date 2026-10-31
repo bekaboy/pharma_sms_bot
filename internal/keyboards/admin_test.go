@@ -19,11 +19,11 @@ func TestAdminMenuLabelsAreUnique(t *testing.T) {
 			seen[button.Text] = true
 		}
 	}
-	if len(seen) != 8 {
-		t.Errorf("admin menu has %d labels, want 8", len(seen))
+	if len(seen) != 7 {
+		t.Errorf("admin menu has %d labels, want 7", len(seen))
 	}
 	for _, want := range []string{
-		AdminHomeLabel, AdminOrgsLabel, AdminProductsLabel, AdminImportsLabel,
+		AdminHomeLabel, AdminOrgsLabel, AdminImportsLabel,
 		AdminReportsLabel, AdminStaffLabel, AdminChannelLabel, AdminHelpLabel,
 	} {
 		if !seen[want] {

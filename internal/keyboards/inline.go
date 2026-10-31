@@ -46,14 +46,13 @@ func RemoveKeyboard() *tb.ReplyMarkup {
 // Admin menu labels. They are constants so the router and the keyboard cannot
 // drift apart.
 const (
-	AdminHomeLabel     = "🏠 Admin home"
-	AdminOrgsLabel     = "🏢 Organisations"
-	AdminProductsLabel = "📦 Products"
-	AdminImportsLabel  = "📥 Imports"
-	AdminReportsLabel  = "📊 Reports"
-	AdminStaffLabel    = "👥 Staff"
-	AdminChannelLabel  = "📣 Channel"
-	AdminHelpLabel     = "❓ Admin help"
+	AdminHomeLabel    = "🏠 Admin home"
+	AdminOrgsLabel    = "🏢 Organisations"
+	AdminImportsLabel = "📥 Imports"
+	AdminReportsLabel = "📊 Reports"
+	AdminStaffLabel   = "👥 Staff"
+	AdminChannelLabel = "📣 Channel"
+	AdminHelpLabel    = "❓ Admin help"
 )
 
 // AdminMenu is the persistent reply keyboard for operators. It is deliberately
@@ -63,9 +62,9 @@ func AdminMenu() *tb.ReplyMarkup {
 	m := &tb.ReplyMarkup{}
 	m.Reply(
 		m.Row(tb.Btn{Text: AdminHomeLabel}, tb.Btn{Text: AdminOrgsLabel}),
-		m.Row(tb.Btn{Text: AdminProductsLabel}, tb.Btn{Text: AdminImportsLabel}),
-		m.Row(tb.Btn{Text: AdminReportsLabel}, tb.Btn{Text: AdminStaffLabel}),
-		m.Row(tb.Btn{Text: AdminChannelLabel}, tb.Btn{Text: AdminHelpLabel}),
+		m.Row(tb.Btn{Text: AdminImportsLabel}, tb.Btn{Text: AdminReportsLabel}),
+		m.Row(tb.Btn{Text: AdminStaffLabel}, tb.Btn{Text: AdminChannelLabel}),
+		m.Row(tb.Btn{Text: AdminHelpLabel}),
 	)
 	return m
 }

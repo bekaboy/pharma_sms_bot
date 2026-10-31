@@ -25,12 +25,19 @@ type TemplateColumn struct {
 // is not made there turns a correct upload into a rejected one.
 var ProductTemplateColumns = []TemplateColumn{
 	{Name: "number", Note: "Row number. Ignored on import; it is there so you can keep your place"},
-	{Name: "generic_name", Note: "generic_name — medicine name, e.g. Paracetamol. Leave empty for equipment"},
-	{Name: "equipment_name", Note: "equipment_name — device name, e.g. Digital thermometer. Leave empty for medicines"},
+	{Name: "name", Note: "Optional display name. Blank builds the name from generic_name or equipment_name"},
+	{Name: "product_type", Note: "medicine, equipment or general. Blank is inferred"},
+	{Name: "generic_name", Note: "Medicine name, e.g. Paracetamol. Leave empty for equipment"},
+	{Name: "equipment_name", Note: "Device name, e.g. Digital thermometer. Leave empty for medicines"},
 	{Name: "brand", Note: "Brand name shown to customers"},
+	{Name: "category", Note: "Free text, e.g. Analgesics"},
+	{Name: "unit", Note: "e.g. box, vial, carton"},
 	{Name: "dosage_form", Note: "One of: tablet, capsule, syrup, suspension, injection, ointment, cream, drops, inhaler, other"},
 	{Name: "strength", Note: "e.g. 500mg, 125mg/5ml"},
 	{Name: "equipment_info", Note: "Model, specification or usage note for equipment"},
+	{Name: "manufacturer", Note: "Maker name"},
+	{Name: "pack_size", Note: "e.g. 24 tablets"},
+	{Name: "rx_required", Note: "true/false, yes/no, or 1/0"},
 	{Name: "expiry", Note: "YYYY-MM-DD"},
 	{Name: "manufactured_country", Note: "Country where the product was made"},
 	{Name: "price", Note: "Unit price in ETB, numbers only"},
@@ -38,6 +45,8 @@ var ProductTemplateColumns = []TemplateColumn{
 	{Name: "bulk_min_qty", Note: "Minimum quantity for the bulk price"},
 	{Name: "units_per_box", Note: "How many units are in one box"},
 	{Name: "boxes_per_carton", Note: "How many boxes are in one carton"},
+	{Name: "stock", Note: "Units currently in stock, a whole number"},
+	{Name: "notes", Note: "Free text"},
 }
 
 // ContactTemplateColumns is the canonical contact import header.
@@ -55,12 +64,16 @@ var ContactTemplateColumns = []TemplateColumn{
 // as a working smoke test before touching real data.
 var ProductTemplateExamples = [][]string{
 	{
-		"1", "Paracetamol", "", "Panadol", "tablet", "500mg", "",
-		"2027-06-30", "India", "12.50", "110.00", "20", "20", "10",
+		"1", "Paracetamol 500mg", "medicine", "Paracetamol", "", "Panadol",
+		"Analgesics", "tablet", "tablet", "500mg", "", "GSK", "10x10",
+		"false", "2027-06-30", "India", "12.50", "110.00", "20", "20", "10",
+		"300", "Keep dry",
 	},
 	{
-		"2", "", "Digital thermometer", "AccuMed", "", "", "Non-contact infrared",
-		"2029-12-31", "China", "850.00", "780.00", "10", "1", "20",
+		"2", "Digital thermometer", "equipment", "", "Digital thermometer", "AccuMed",
+		"Diagnostics", "unit", "", "", "Non-contact infrared", "AccuMed", "1",
+		"false", "2029-12-31", "China", "850.00", "780.00", "10", "1", "20",
+		"5", "Includes probe",
 	},
 }
 

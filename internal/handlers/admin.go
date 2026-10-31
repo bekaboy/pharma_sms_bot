@@ -41,6 +41,17 @@ type AdminHandler struct {
 	// httpsms sends the importer invite by SMS. Optional: without it the link is
 	// still generated and can be forwarded by hand.
 	httpsms *services.HTTPSMSClient
+	// bulkCSV reads and updates the saved contact library through the API.
+	// Optional: without it the Customer contacts screen reports that the
+	// service is not configured.
+	bulkCSV *services.BulkCSVClient
+}
+
+// WithBulkCSVClient attaches the contact-library API client without changing
+// every existing test constructor.
+func (h *AdminHandler) WithBulkCSVClient(client *services.BulkCSVClient) *AdminHandler {
+	h.bulkCSV = client
+	return h
 }
 
 // WithBuyerHandler lets the self-link flow continue straight into the

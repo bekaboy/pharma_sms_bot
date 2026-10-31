@@ -24,8 +24,13 @@ type Config struct {
 	// thing standing between the public internet and a full admin session.
 	TelegramWebhookSecret string `mapstructure:"TELEGRAM_WEBHOOK_SECRET"`
 	HTTPSMSAPIKey         string `mapstructure:"HTTPSMS_API_KEY"`
-	HTTPSMSAPIURL         string `mapstructure:"HTTPSMS_API_URL"`
-	HTTPSMSFrom           string `mapstructure:"HTTPSMS_FROM"`
+	// BulkCSVAPIKey is the API key that owns the saved contact library. The
+	// bot's event/send key may belong to a different API user, so this lets the
+	// operator point contacts at the library owner without changing sends.
+	// Empty falls back to HTTPSMS_API_KEY.
+	BulkCSVAPIKey string `mapstructure:"BULK_CSV_API_KEY"`
+	HTTPSMSAPIURL string `mapstructure:"HTTPSMS_API_URL"`
+	HTTPSMSFrom   string `mapstructure:"HTTPSMS_FROM"`
 	// TelegramDailyMax caps outbound direct messages per UTC day. The pacer
 	// stops a burst; this stops a run. A default is set because zero means
 	// unlimited, and an accidental zero would put the account at risk.
@@ -98,6 +103,7 @@ func Load() (*Config, error) {
 		"TELEGRAM_WEBHOOK_URL",
 		"TELEGRAM_WEBHOOK_SECRET",
 		"HTTPSMS_API_KEY",
+		"BULK_CSV_API_KEY",
 		"HTTPSMS_API_URL",
 		"HTTPSMS_FROM",
 		"ADMIN_TELEGRAM_IDS",
@@ -178,6 +184,16 @@ func Load() (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// ContactsAPIKey returns the key used for saved CSV library calls. A dedicated
+// BULK_CSV_API_KEY wins so contacts can belong to a different API user than
+// the bot's event queue and SMS sender.
+func (c *Config) ContactsAPIKey() string {
+	if key := strings.TrimSpace(c.BulkCSVAPIKey); key != "" {
+		return key
+	}
+	return strings.TrimSpace(c.HTTPSMSAPIKey)
 }
 
 // ImporterNudgeInterval is the stale-catalogue threshold. Zero disables the

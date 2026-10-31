@@ -34,9 +34,11 @@ var (
 	// rest fill in as supplied. number is a spreadsheet row number and is
 	// deliberately ignored.
 	ProductCatalogueColumns = []string{
-		"number", "generic_name", "equipment_name", "brand", "dosage_form",
-		"strength", "equipment_info", "expiry", "manufactured_country",
-		"price", "bulk_price", "bulk_min_qty", "units_per_box", "boxes_per_carton",
+		"number", "name", "product_type", "generic_name", "equipment_name",
+		"brand", "category", "unit", "dosage_form", "strength",
+		"equipment_info", "manufacturer", "pack_size", "rx_required",
+		"expiry", "manufactured_country", "price", "bulk_price",
+		"bulk_min_qty", "units_per_box", "boxes_per_carton", "stock", "notes",
 	}
 	// ProductCatalogueRequired is empty because none of the identifying columns
 	// is mandatory on its own: a medicine has a generic name and equipment has
@@ -157,7 +159,8 @@ func headerIndex(header, required []string) (map[string]int, error) {
 var (
 	contactOnlyColumns = map[string]bool{
 		"phone_number": true, "phone": true, "telephone": true, "mobile": true,
-		"tags": true, "tier": true, "opt_in": true,
+		"company_name": true, "region": true, "tags": true, "tier": true,
+		"opt_in": true,
 	}
 	productOnlyColumns = map[string]bool{
 		"price": true, "stock": true, "expiry": true, "expiry_date": true,
@@ -165,7 +168,8 @@ var (
 		"manufacturer": true, "pack_size": true, "rx_required": true,
 		"equipment_name": true, "equipment_info": true, "manufactured_country": true,
 		"bulk_price": true, "bulk_min_qty": true, "units_per_box": true,
-		"boxes_per_carton": true,
+		"boxes_per_carton": true, "product_type": true, "category": true,
+		"unit": true, "notes": true,
 	}
 )
 
@@ -245,13 +249,21 @@ func LooksLikeMedicines(header []string) bool {
 	for i, c := range header {
 		h[i] = normaliseHeader(c)
 	}
-	// A contact list carries a name column too, so one contact-only column is
+	// A contact list carries a name column too, so any contact-only column is
 	// enough to disqualify the file even when it also looks like a catalogue.
-	if hasAll(h, "phone_number") {
-		return false
+	for _, c := range h {
+		if contactOnlyColumns[c] {
+			return false
+		}
 	}
 	identifies := hasAny(h, "name", "generic_name", "equipment_name")
-	hasValueColumn := hasAny(h, "price", "bulk_price", "stock", "expiry")
+	hasValueColumn := false
+	for _, c := range h {
+		if productOnlyColumns[c] {
+			hasValueColumn = true
+			break
+		}
+	}
 	return identifies && hasValueColumn
 }
 
@@ -301,6 +313,19 @@ func NormalizePhone(raw string) (string, error) {
 		return "+" + s, nil
 	}
 	return "", fmt.Errorf("unrecognised phone number format")
+}
+
+var productHeaderFields = map[string]string{
+	"product_type": "product_type", "generic_name": "generic_name",
+	"equipment_name": "equipment_name", "brand": "brand",
+	"category": "category", "unit": "unit", "dosage_form": "dosage_form",
+	"strength": "strength", "equipment_info": "equipment_info",
+	"manufacturer": "manufacturer", "pack_size": "pack_size",
+	"rx_required": "rx_required", "expiry": "expiry_date",
+	"manufactured_country": "origin_country", "price": "price",
+	"bulk_price": "bulk_price", "bulk_min_qty": "bulk_min_qty",
+	"units_per_box": "units_per_box", "boxes_per_carton": "boxes_per_carton",
+	"stock": "stock_qty", "notes": "notes",
 }
 
 // Medicines parses a product catalogue CSV.
@@ -376,6 +401,18 @@ func Medicines(data string) (*Result[services.Medicine], error) {
 			Unit:          field(row, idx, "unit"),
 			Notes:         field(row, idx, "notes"),
 			ProductType:   productType,
+		}
+		fields := map[string]bool{}
+		for header := range idx {
+			if mapped, ok := productHeaderFields[header]; ok {
+				fields[mapped] = true
+			}
+		}
+		if legacyName != "" {
+			fields["name"] = true
+		}
+		if len(fields) > 0 {
+			m.Fields = fields
 		}
 		if m.Name == "" {
 			m.Name = services.ComposeProductName(m.ProductType, m.Brand, m.GenericName,
@@ -560,7 +597,15 @@ func Summary[T any](label string, res *Result[T]) string {
 func LooksLikeBuyers(header []string) bool {
 	h := make([]string, len(header))
 	for i, c := range header {
-		h[i] = strings.ToLower(strings.TrimSpace(c))
+		h[i] = normaliseHeader(c)
 	}
-	return hasAll(h, "phone_number") && !hasAll(h, "price")
+	if !hasAll(h, "phone_number") {
+		return false
+	}
+	for _, c := range h {
+		if productOnlyColumns[c] {
+			return false
+		}
+	}
+	return true
 }

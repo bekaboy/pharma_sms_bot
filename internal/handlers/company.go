@@ -398,7 +398,8 @@ func (h *CompanyHandler) handleBulkUpload(c tb.Context) error {
 	return c.Send(
 		"📤 *Bulk Upload*\n\nSend a CSV file with these columns:\n"+
 			strings.Join(importer.ProductCatalogueColumns, ",")+"\n\n"+
-			"A row needs one of generic_name, equipment_name or brand.", keyboards.CancelKeyboard(),
+			"A row needs a name, generic_name or equipment_name; brand alone is not enough. "+
+			"Columns you leave out are preserved when updating an existing product.", keyboards.CancelKeyboard(),
 		tb.ModeMarkdown,
 	)
 }
@@ -552,7 +553,9 @@ func (h *CompanyHandler) HandleDocument(c tb.Context) error {
 	}
 
 	return c.Send(fmt.Sprintf(
-		"❌ Unrecognised CSV.\n\n*Product catalogue* header:\n`%s`\n\n*Contact list* header:\n`%s`",
+		"❌ Unrecognised CSV.\n\n*Product catalogue* header:\n`%s`\n\n"+
+			"A product row needs a name, generic_name or equipment_name; brand alone is not enough.\n\n"+
+			"*Contact list* header:\n`%s`",
 		strings.Join(importer.MedicineColumns, ","), strings.Join(importer.BuyerColumns, ",")))
 }
 

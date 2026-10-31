@@ -29,32 +29,48 @@ func (h *AdminHandler) handleReportCallback(c tb.Context, data string) error {
 		}
 		return h.renderOrgReportPicker(c, offset)
 	case strings.HasPrefix(payload, "r:"):
-		short := strings.TrimPrefix(payload, "r:")
+		short := reportShortID(strings.TrimPrefix(payload, "r:"))
+		if short == "" {
+			return c.Respond(&tb.CallbackResponse{Text: "Bad report link", ShowAlert: true})
+		}
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return h.renderOrgRangePicker(c, short)
+		return h.renderOrgReport(c, short)
 	case strings.HasPrefix(payload, "o:"):
-		parts := strings.Split(strings.TrimPrefix(payload, "o:"), ":")
-		if len(parts) != 2 {
+		short := reportShortID(strings.TrimPrefix(payload, "o:"))
+		if short == "" {
 			return c.Respond(&tb.CallbackResponse{Text: "Bad report link", ShowAlert: true})
 		}
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return h.renderOrgReport(c, parts[0], parts[1])
+		return h.renderOrgReport(c, short)
 	case strings.HasPrefix(payload, "csv:"):
-		parts := strings.Split(strings.TrimPrefix(payload, "csv:"), ":")
-		if len(parts) != 2 {
+		short := reportShortID(strings.TrimPrefix(payload, "csv:"))
+		if short == "" {
 			return c.Respond(&tb.CallbackResponse{Text: "Bad report link", ShowAlert: true})
 		}
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		return h.sendOrgReportCSV(c, parts[0], parts[1])
+		return h.sendOrgReportCSV(c, short)
+	case strings.HasPrefix(payload, "prod:"):
+		short := reportShortID(strings.TrimPrefix(payload, "prod:"))
+		if short == "" {
+			return c.Respond(&tb.CallbackResponse{Text: "Bad report link", ShowAlert: true})
+		}
+		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
+			return err
+		}
+		return h.sendOrgProductCSV(c, short)
 	default:
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown report", ShowAlert: true})
 	}
+}
+
+func reportShortID(payload string) string {
+	return strings.TrimSpace(strings.SplitN(payload, ":", 2)[0])
 }
 
 func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
@@ -78,14 +94,14 @@ func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "📊 *Organisation reports* — %s\n\n", page.Range())
-	b.WriteString("Pick an organisation to see lead, consent and channel activity.\n\n")
-	b.WriteString("_Revenue is not available: there is no order or payment data._")
+	b.WriteString("Pick an organisation to see its all-time profile, contacts, engagement and catalogue.\n\n")
+	b.WriteString("Reports are all time. Use the CSV buttons for the summary or product list.")
 
 	markup := &tb.ReplyMarkup{}
 	for _, org := range page.Items {
 		inlineRow(markup, tb.Btn{
 			Text: truncateLabel(org.Name),
-			Data: "rep:r:" + services.ShortID(org.ID),
+			Data: "rep:o:" + services.ShortID(org.ID),
 		})
 	}
 	prev := max(0, offset-services.DefaultPageSize)
@@ -104,46 +120,27 @@ func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
 	return SendChunked(c, b.String(), markup, tb.ModeMarkdown)
 }
 
-func (h *AdminHandler) renderOrgRangePicker(c tb.Context, short string) error {
-	comp, err := h.supabase.ResolveCompany(context.Background(), short)
-	if err != nil {
-		return c.Send("No organisation with that id.", errorButtons(dashReport), tb.ModeMarkdown)
-	}
-	markup := &tb.ReplyMarkup{}
-	for _, r := range services.ReportRangeOptions() {
-		inlineRow(markup, tb.Btn{
-			Text: r.Label,
-			Data: "rep:o:" + services.ShortID(comp.ID) + ":" + r.Key,
-		})
-	}
-	inlineRow(markup,
-		tb.Btn{Text: "↩ Organisations", Data: "rep:orgs:0"},
-		homeButton(),
-	)
-	return c.Send(fmt.Sprintf("📊 *Report — %s*\n\nChoose a period.", escapeMD(comp.Name)),
-		markup, tb.ModeMarkdown)
-}
-
-func (h *AdminHandler) renderOrgReport(c tb.Context, short, rangeKey string) error {
+func (h *AdminHandler) renderOrgReport(c tb.Context, short string) error {
 	ctx := context.Background()
 	comp, err := h.supabase.ResolveCompany(ctx, short)
 	if err != nil {
 		return c.Send("No organisation with that id.", errorButtons(dashReport), tb.ModeMarkdown)
 	}
-	report, err := h.supabase.OrgReportFor(ctx, comp.ID, rangeKey, time.Now())
+	report, err := h.supabase.OrgReportFor(ctx, comp.ID)
 	if err != nil {
 		return c.Send("Could not load that report.", errorButtons(dashReport), tb.ModeMarkdown)
 	}
-	return c.Send(orgReportText(report), orgReportMarkup(short, rangeKey), tb.ModeMarkdown)
+	report.GeneratedAt = time.Now()
+	return SendChunked(c, orgReportText(report), orgReportMarkup(short), tb.ModeMarkdown)
 }
 
-func (h *AdminHandler) sendOrgReportCSV(c tb.Context, short, rangeKey string) error {
+func (h *AdminHandler) sendOrgReportCSV(c tb.Context, short string) error {
 	ctx := context.Background()
 	comp, err := h.supabase.ResolveCompany(ctx, short)
 	if err != nil {
 		return c.Send("No organisation with that id.")
 	}
-	report, err := h.supabase.OrgReportFor(ctx, comp.ID, rangeKey, time.Now())
+	report, err := h.supabase.OrgReportFor(ctx, comp.ID)
 	if err != nil {
 		return c.Send("Could not load that report.")
 	}
@@ -153,51 +150,157 @@ func (h *AdminHandler) sendOrgReportCSV(c tb.Context, short, rangeKey string) er
 	}
 	doc := &tb.Document{
 		File:     tb.FromReader(bytes.NewReader(data)),
-		FileName: fmt.Sprintf("report-%s-%s.csv", services.ShortID(comp.ID), report.Range.Key),
+		FileName: fmt.Sprintf("report-%s.csv", services.ShortID(comp.ID)),
 		MIME:     "text/csv",
-		Caption:  fmt.Sprintf("Organisation report — %s — %s", comp.Name, report.Range.Label),
+		Caption:  fmt.Sprintf("Organisation report — %s — all time", comp.Name),
+	}
+	return c.Send(doc)
+}
+
+func (h *AdminHandler) sendOrgProductCSV(c tb.Context, short string) error {
+	ctx := context.Background()
+	comp, err := h.supabase.ResolveCompany(ctx, short)
+	if err != nil {
+		return c.Send("No organisation with that id.")
+	}
+	products, err := h.supabase.ReportProducts(ctx, comp.ID)
+	if err != nil {
+		return c.Send("Could not load that product list.")
+	}
+	data, err := services.OrgReportProductsCSV(products)
+	if err != nil {
+		return c.Send("Could not build the CSV: " + err.Error())
+	}
+	doc := &tb.Document{
+		File:     tb.FromReader(bytes.NewReader(data)),
+		FileName: fmt.Sprintf("products-%s.csv", services.ShortID(comp.ID)),
+		MIME:     "text/csv",
+		Caption:  fmt.Sprintf("Products — %s — %d", comp.Name, len(products)),
 	}
 	return c.Send(doc)
 }
 
 func orgReportText(r *services.OrgReport) string {
-	status := r.Status
-	if status == "" {
-		status = "unknown"
+	generated := r.GeneratedAt
+	if generated.IsZero() {
+		generated = time.Now()
 	}
-	since := "all time"
-	if r.Since != nil {
-		since = "since " + r.Since.UTC().Format("02 Jan 2006")
+	status := reportValue(r.Status, "unknown")
+	license := reportValue(r.LicenseNumber, "")
+	if r.LicenseType != "" {
+		if license == "" {
+			license = r.LicenseType
+		} else {
+			license += " (" + r.LicenseType + ")"
+		}
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "📊 *Report — %s*\n\n", escapeMD(r.CompanyName))
-	fmt.Fprintf(&b, "Period: *%s* (%s)\n", escapeMD(r.Range.Label), escapeMD(since))
-	fmt.Fprintf(&b, "Status: %s · Type: %s\n\n", escapeMD(status),
-		escapeMD(services.OrgTypeLabel(r.OrgType)))
+	fmt.Fprintf(&b, "📊 *Organisation report — %s*\n", escapeMD(r.CompanyName))
+	fmt.Fprintf(&b, "All time · generated %s\n\n", generated.UTC().Format("02 Jan 2006"))
+
+	b.WriteString("*Organisation*\n")
+	fmt.Fprintf(&b, "Type: %s · Status: %s\n", escapeMD(services.OrgTypeLabel(r.OrgType)), escapeMD(status))
+	fmt.Fprintf(&b, "Location: %s\n", escapeMD(reportValue(r.Location, "not set")))
+	fmt.Fprintf(&b, "Phone: %s · Email: %s\n", escapeMD(reportValue(r.Phone, "not set")),
+		escapeMD(reportValue(r.Email, "not set")))
+	fmt.Fprintf(&b, "TIN: %s · Licence: %s\n", escapeMD(reportValue(r.TINNumber, "not set")),
+		escapeMD(reportValue(license, "not set")))
+	fmt.Fprintf(&b, "Licence expires: %s\n", escapeMD(formatLicenceDate(r.LicenseExpiresAt)))
+	fmt.Fprintf(&b, "Profile complete: %s · Promotions paused: %s\n\n",
+		yesNoLabel(r.ProfileComplete), yesNoLabel(r.PromotionsPaused))
+
+	b.WriteString("*Contacts*\n")
+	fmt.Fprintf(&b, "Total: %d · Opted in: %d · Telegram reachable: %d\n",
+		r.ContactsTotal, r.ContactsOptedIn, r.TelegramReachable)
+	fmt.Fprintf(&b, "Telegram opted in: %d · Consent withdrawn: %d\n\n",
+		r.TelegramOptedIn, r.ConsentWithdrawn)
 
 	b.WriteString("*Engagement*\n")
-	fmt.Fprintf(&b, "Leads: %d · Replies: %d · Opt-outs: %d\n\n",
-		r.Leads, r.Replies, r.OptOuts)
+	fmt.Fprintf(&b, "Leads: %d · Replies: %d · Channel posts: %d\n\n",
+		r.Leads, r.Replies, r.ChannelPosts)
 
-	b.WriteString("*Activity*\n")
-	fmt.Fprintf(&b, "Licence documents: %d · Channel posts: %d\n\n",
-		r.Licences, r.ChannelPosts)
-	b.WriteString("_Revenue is not available: there is no order or payment data._")
-	return b.String()
+	b.WriteString("*Catalogue*\n")
+	fmt.Fprintf(&b, "Products: %d — medicines: %d · equipment: %d · general: %d\n",
+		r.ProductsTotal, r.Medicines, r.Equipment, r.General)
+	fmt.Fprintf(&b, "Status: draft %d · submitted %d · approved %d · rejected %d\n\n",
+		r.Draft, r.Submitted, r.Approved, r.Rejected)
+
+	b.WriteString("*Data quality*\n")
+	fmt.Fprintf(&b, "Missing price: %d · Out of stock: %d · Missing image: %d\n",
+		r.WithoutPrice, r.OutOfStock, r.MissingImage)
+	fmt.Fprintf(&b, "Expiring within 30 days: %d · within 90 days: %d · Expired: %d\n\n",
+		r.Expiring30, r.Expiring90, r.Expired)
+
+	b.WriteString("*Top categories*\n")
+	if len(r.TopCategories) == 0 {
+		b.WriteString("No categories recorded.\n\n")
+	} else {
+		for _, item := range r.TopCategories {
+			fmt.Fprintf(&b, "• %s — %d\n", escapeMD(item.Name), item.Count)
+		}
+		b.WriteString("\n")
+	}
+
+	b.WriteString("*Next actions*\n")
+	actions := reportActions(r)
+	for _, action := range actions {
+		fmt.Fprintf(&b, "• %s\n", action)
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
-func orgReportMarkup(short, rangeKey string) *tb.ReplyMarkup {
+func orgReportMarkup(short string) *tb.ReplyMarkup {
 	markup := &tb.ReplyMarkup{}
 	inlineRow(markup,
-		tb.Btn{Text: "📄 CSV", Data: "rep:csv:" + short + ":" + rangeKey},
-		tb.Btn{Text: "🔄 Change range", Data: "rep:r:" + short},
+		tb.Btn{Text: "📄 Summary CSV", Data: "rep:csv:" + short},
+		tb.Btn{Text: "📦 Product CSV", Data: "rep:prod:" + short},
 	)
 	inlineRow(markup,
 		tb.Btn{Text: "🏢 Organisations", Data: "rep:orgs:0"},
 		homeButton(),
 	)
 	return markup
+}
+
+func reportValue(value, fallback string) string {
+	if strings.TrimSpace(value) == "" {
+		return fallback
+	}
+	return value
+}
+
+func yesNoLabel(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
+}
+
+func reportActions(r *services.OrgReport) []string {
+	var actions []string
+	if r.WithoutPrice > 0 {
+		actions = append(actions, fmt.Sprintf("Review %d product(s) with no price.", r.WithoutPrice))
+	}
+	if r.OutOfStock > 0 {
+		actions = append(actions, fmt.Sprintf("Restock or review %d out-of-stock product(s).", r.OutOfStock))
+	}
+	if r.MissingImage > 0 {
+		actions = append(actions, fmt.Sprintf("Add images to %d product(s).", r.MissingImage))
+	}
+	if r.Expiring30+r.Expiring90 > 0 {
+		actions = append(actions, fmt.Sprintf("Review %d product(s) expiring within 90 days.", r.Expiring30+r.Expiring90))
+	}
+	if r.ContactsTotal == 0 {
+		actions = append(actions, "Add or import customer contacts.")
+	}
+	if len(actions) > 3 {
+		actions = actions[:3]
+	}
+	if len(actions) == 0 {
+		return []string{"No immediate data-quality actions."}
+	}
+	return actions
 }
 
 // handleDashboardLeads is the dashboard's "Leads" cell.

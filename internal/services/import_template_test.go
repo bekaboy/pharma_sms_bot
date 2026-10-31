@@ -64,8 +64,8 @@ func TestProductTemplateExamplesParse(t *testing.T) {
 		if len(row) != len(ProductTemplateColumns) {
 			t.Errorf("example row %d has %d cells, want %d", i+1, len(row), len(ProductTemplateColumns))
 		}
-		if row[1] == "" && row[2] == "" && row[3] == "" {
-			t.Errorf("example row %d has no generic name, equipment name or brand, so the importer would reject it", i+1)
+		if row[1] == "" && row[3] == "" && row[4] == "" {
+			t.Errorf("example row %d has no name, generic name or equipment name, so the importer would reject it", i+1)
 		}
 	}
 }

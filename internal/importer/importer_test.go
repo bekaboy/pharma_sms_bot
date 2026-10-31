@@ -341,3 +341,60 @@ func TestLooksLikeMedicinesAcceptsEquipment(t *testing.T) {
 		t.Error("an equipment catalogue was not recognised as products")
 	}
 }
+
+func TestMedicinesRecordsSuppliedFields(t *testing.T) {
+	res, err := Medicines("generic_name,price\nParacetamol,12.50\n")
+	if err != nil {
+		t.Fatalf("Medicines: %v", err)
+	}
+	if len(res.Rows) != 1 {
+		t.Fatalf("got %d rows (%v)", len(res.Rows), res.Rejected)
+	}
+	fields := res.Rows[0].Fields
+	if !fields["generic_name"] || !fields["price"] {
+		t.Errorf("supplied fields = %v, want generic_name and price", fields)
+	}
+	if fields["name"] || fields["stock_qty"] || fields["category"] {
+		t.Errorf("omitted fields were marked supplied: %v", fields)
+	}
+}
+
+func TestMedicinesMarksExplicitNameOnly(t *testing.T) {
+	res, err := Medicines("name,generic_name,price\n,Paracetamol,12.50\n")
+	if err != nil {
+		t.Fatalf("Medicines: %v", err)
+	}
+	if len(res.Rows) != 1 {
+		t.Fatalf("got %d rows (%v)", len(res.Rows), res.Rejected)
+	}
+	if res.Rows[0].Fields["name"] {
+		t.Error("a blank name cell must not be marked supplied")
+	}
+
+	res, err = Medicines("name,generic_name,price\nCustom name,Paracetamol,12.50\n")
+	if err != nil {
+		t.Fatalf("Medicines: %v", err)
+	}
+	if !res.Rows[0].Fields["name"] {
+		t.Error("an explicit name must be marked supplied")
+	}
+}
+
+func TestPartialProductHeadersAreDetected(t *testing.T) {
+	for _, header := range [][]string{
+		{"name", "category"},
+		{"name", "notes"},
+		{"generic_name", "price"},
+		{"name", "product_type"},
+	} {
+		if !LooksLikeMedicines(header) {
+			t.Errorf("partial product header %v was not detected", header)
+		}
+	}
+	if LooksLikeMedicines([]string{"phone_number", "name", "region", "tags", "opt_in"}) {
+		t.Error("a contact header must not be detected as products")
+	}
+	if LooksLikeBuyers([]string{"name", "category"}) {
+		t.Error("a product header must not be detected as contacts")
+	}
+}

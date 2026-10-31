@@ -219,7 +219,8 @@ type Medicine struct {
 	UnitsPerBox    int     `json:"units_per_box"`
 	BoxesPerCarton int     `json:"boxes_per_carton"`
 
-	RawText string `json:"-"`
+	RawText string          `json:"-"`
+	Fields  map[string]bool `json:"-"`
 }
 
 // adminMedicineColumns and scanMedicine keep the catalogue list and the

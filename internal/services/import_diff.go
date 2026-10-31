@@ -205,7 +205,36 @@ func productPayload(m Medicine) map[string]any {
 	} else {
 		p["expiry_date"] = nil
 	}
+	if len(m.Fields) > 0 {
+		p["__fields"] = m.Fields
+	}
 	return p
+}
+
+func suppliedProductFields(payload map[string]any) map[string]bool {
+	raw, ok := payload["__fields"]
+	if !ok {
+		return nil
+	}
+	out := map[string]bool{}
+	switch fields := raw.(type) {
+	case map[string]bool:
+		for key, present := range fields {
+			if present {
+				out[key] = true
+			}
+		}
+	case map[string]any:
+		for key, value := range fields {
+			if present, ok := value.(bool); ok && present {
+				out[key] = true
+			}
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func contactPayload(b Buyer) map[string]any {
@@ -228,23 +257,36 @@ func contactPayload(b Buyer) map[string]any {
 // compare directly; strings are compared after trimming so a trailing space in a
 // spreadsheet cell does not read as a change.
 func productPayloadEqual(stored, incoming map[string]any) bool {
+	fields := suppliedProductFields(incoming)
+	supplied := func(key string) bool {
+		return fields == nil || fields[key]
+	}
+
 	for _, key := range []string{"name", "category", "unit", "notes", "brand",
 		"generic_name", "strength", "dosage_form", "manufacturer", "pack_size",
 		"product_type", "equipment_name", "equipment_info", "origin_country"} {
+		if !supplied(key) {
+			continue
+		}
 		if normaliseScalar(stored[key]) != normaliseScalar(incoming[key]) {
 			return false
 		}
 	}
 	for _, key := range []string{"price", "stock_qty", "bulk_price", "bulk_min_qty",
 		"units_per_box", "boxes_per_carton"} {
+		if !supplied(key) {
+			continue
+		}
 		if !equalNumber(stored[key], incoming[key]) {
 			return false
 		}
 	}
-	if !strings.EqualFold(normaliseScalar(stored["rx_required"]), normaliseScalar(incoming["rx_required"])) {
+	if supplied("rx_required") &&
+		!strings.EqualFold(normaliseScalar(stored["rx_required"]), normaliseScalar(incoming["rx_required"])) {
 		return false
 	}
-	if normaliseScalar(stored["expiry_date"]) != normaliseScalar(incoming["expiry_date"]) {
+	if supplied("expiry_date") &&
+		normaliseScalar(stored["expiry_date"]) != normaliseScalar(incoming["expiry_date"]) {
 		return false
 	}
 	if incomingRaw := rawStringOf(incoming["raw_text"]); strings.TrimSpace(incomingRaw) != "" {

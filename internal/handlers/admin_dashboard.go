@@ -29,6 +29,7 @@ const (
 	dashHome           = "dash:home"
 	dashPending        = "dash:pending"
 	dashProducts       = "dash:products"
+	dashContacts       = "dash:contacts"
 	dashChannel        = "dash:channel"
 	dashReport         = "dash:report"
 	dashLeads          = "dash:leads"
@@ -170,6 +171,11 @@ func (h *AdminHandler) handleDashboardCell(c tb.Context, data string) error {
 			return err
 		}
 		return h.renderProductsEntry(c, ctx)
+	case dashContacts:
+		if err := respond(); err != nil {
+			return err
+		}
+		return h.renderContactsMenu(c, ctx)
 	case dashNewProduct:
 		if err := respond(); err != nil {
 			return err
@@ -270,9 +276,6 @@ func (h *AdminHandler) handleMenuText(c tb.Context) (bool, error) {
 	case keyboards.AdminOrgsLabel:
 		h.fsm.ClearState(ctx, c.Sender().ID)
 		return true, h.handleOrgsPaged(c)
-	case keyboards.AdminProductsLabel:
-		h.fsm.ClearState(ctx, c.Sender().ID)
-		return true, h.renderProductsEntry(c, ctx)
 	case keyboards.AdminImportsLabel:
 		h.fsm.ClearState(ctx, c.Sender().ID)
 		return true, h.handleImportHelp(c)
@@ -322,8 +325,8 @@ func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 		tb.Btn{Text: "📊 Reports", Data: dashReport},
 	)
 	inlineRow(m,
-		tb.Btn{Text: "📦 Products", Data: dashProducts},
 		tb.Btn{Text: "➕ New product", Data: dashNewProduct},
+		tb.Btn{Text: "👥 Customer contacts", Data: dashContacts},
 	)
 	inlineRow(m,
 		tb.Btn{Text: "📥 Imports", Data: dashImport},
@@ -337,10 +340,6 @@ func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 		tb.Btn{Text: "📄 Licences", Data: dashLicences},
 		tb.Btn{Text: "🔍 Product search", Data: dashProductSearch},
 	)
-	inlineRow(m,
-		tb.Btn{Text: "👥 Leads", Data: dashLeads},
-	)
-
 	if resuming || hasPending {
 		var row []tb.Btn
 		if resuming {
@@ -354,12 +353,14 @@ func dashboardMarkup(resuming, hasPending bool) *tb.ReplyMarkup {
 	return m
 }
 
-// renderProductsEntry is the dashboard's Products button.
+// renderProductsEntry is the hidden products entry point.
 //
-// The organisation is resolved from whatever the operator last opened, so the
-// common case is a single tap. With nothing active it offers a picker rather
-// than silently choosing one, because products landing in the wrong catalogue
-// are worse than an extra tap.
+// The dashboard now offers New product and Product search instead, but the
+// route stays for old callback payloads and command fallbacks. The organisation
+// is resolved from whatever the operator last opened, so the common case is a
+// single tap. With nothing active it offers a picker rather than silently
+// choosing one, because products landing in the wrong catalogue are worse than
+// an extra tap.
 func (h *AdminHandler) renderProductsEntry(c tb.Context, ctx context.Context) error {
 	if org, ok := h.orgFor(ctx, c); ok {
 		return h.renderProductChoice(c, org)

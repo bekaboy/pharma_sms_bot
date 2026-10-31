@@ -159,3 +159,36 @@ func TestInviteCooldownDefaultsAndDisable(t *testing.T) {
 		}
 	}
 }
+
+func TestContactsAPIKeyPrefersDedicatedKey(t *testing.T) {
+	cfg := Config{HTTPSMSAPIKey: "send-key", BulkCSVAPIKey: "contacts-key"}
+	if got := cfg.ContactsAPIKey(); got != "contacts-key" {
+		t.Errorf("ContactsAPIKey() = %q, want contacts-key", got)
+	}
+
+	cfg.BulkCSVAPIKey = "  "
+	if got := cfg.ContactsAPIKey(); got != "send-key" {
+		t.Errorf("ContactsAPIKey() fallback = %q, want send-key", got)
+	}
+}
+
+func TestLoadReadsBulkCSVAPIKey(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("ENV_FILE", "")
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/db")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "123456:abc")
+	t.Setenv("HTTPSMS_API_KEY", "send-key")
+	t.Setenv("BULK_CSV_API_KEY", "contacts-key")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.BulkCSVAPIKey != "contacts-key" {
+		t.Errorf("BulkCSVAPIKey = %q", cfg.BulkCSVAPIKey)
+	}
+	if got := cfg.ContactsAPIKey(); got != "contacts-key" {
+		t.Errorf("ContactsAPIKey() = %q", got)
+	}
+}

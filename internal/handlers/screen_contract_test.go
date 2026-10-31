@@ -77,8 +77,8 @@ func TestNavigationScreensOfferAWayBack(t *testing.T) {
 // assertion on shape as well as content.
 func TestDashboardIsThePrimaryScreen(t *testing.T) {
 	s := ScreenCatalogue()["dashboard"]
-	if got := len(s.Markup.InlineKeyboard); got != 6 {
-		t.Errorf("dashboard has %d rows, want 6", got)
+	if got := len(s.Markup.InlineKeyboard); got != 5 {
+		t.Errorf("dashboard has %d rows, want 5", got)
 	}
 	if s.ButtonCount() < 8 {
 		t.Errorf("dashboard has %d buttons, want at least 8", s.ButtonCount())

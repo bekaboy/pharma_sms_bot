@@ -261,6 +261,9 @@ func main() {
 	// (the guided company setup and product builder) as well as the company
 	// flow.
 	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender, httpsms)
+	if strings.TrimSpace(cfg.HTTPSMSAPIURL) != "" && cfg.ContactsAPIKey() != "" {
+		adminHandler.WithBulkCSVClient(services.NewBulkCSVClient(cfg.HTTPSMSAPIURL, cfg.ContactsAPIKey()))
+	}
 	adminHandler.RegisterRoutes()
 	adminHandler.WithBuyerHandler(buyerHandler)
 	// The importer flow reuses the admin product builder, and the builder needs

@@ -37,6 +37,7 @@ const helpText = `📖 *Commands*
 ` + "`/import`" + ` — upload a CSV or XLSX file
 ` + "`/import/template`" + ` — download an import template
 ` + "`/products/pending`" + ` — what an organisation submitted
+• *Customer contacts* — the dashboard button opens the saved CSV library
 
 *Operations*
 ` + "`/report`" + ` — organisation reports

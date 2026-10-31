@@ -53,6 +53,16 @@ func (h *CompanyHandler) handleUpload(c tb.Context) error {
 func (h *CompanyHandler) routeDocument(c tb.Context, ctx context.Context, doc *tb.Document) error {
 	name := SafeTelegramName(doc.FileName)
 
+	// A document sent while checking customer contacts belongs to that flow,
+	// even though it is also a spreadsheet. It must not fall through to the
+	// staged catalogue import.
+	if h.imports != nil && h.imports.awaitingContactsCheck(ctx, c.Sender().ID) {
+		if !h.imports.authz.IsAdmin(ctx, c.Sender().ID) {
+			return c.Send("Only administrators can check customer contacts.")
+		}
+		return h.imports.HandleContactsCheckDocument(c)
+	}
+
 	// A spreadsheet or text file is a catalogue or contact list. Those go
 	// through the staged import path so a bulk upload is previewed before it is
 	// written, rather than applied straight through.

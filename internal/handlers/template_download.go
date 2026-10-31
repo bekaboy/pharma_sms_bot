@@ -118,7 +118,9 @@ func (h *AdminHandler) templateFollowUp(c tb.Context, kind templateKind) string 
 	inlineRow(markup, row...)
 
 	if kind == templateProducts {
-		msg += fmt.Sprintf("\n\nA row needs a generic name, an equipment name or a brand. Add %s to send them to customers.", noun)
+		msg += fmt.Sprintf("\n\nA row needs a name, generic_name or equipment_name; brand alone is not enough. "+
+			"Only the name fields are required. Columns you leave out are preserved when updating an existing product. "+
+			"Add %s to send them to customers.", noun)
 	} else {
 		msg += "\n\nOnly `phone_number` is required, with the country code."
 		msg += "\nConsent is never changed by a file: a contact who opted out stays opted out."
@@ -140,7 +142,8 @@ func (h *AdminHandler) handleTemplateHelpCallback(c tb.Context, data string) err
 	}
 
 	cols := services.ProductTemplateColumns
-	title := "📦 *Products — columns*\nA row needs a generic name, an equipment name or a brand.\n"
+	title := "📦 *Products — columns*\nA row needs a name, generic_name or equipment_name; brand alone is not enough. " +
+		"Columns you leave out are preserved on update.\n"
 	if kind == templateContacts {
 		cols = services.ContactTemplateColumns
 		title = "👥 *Contacts — columns*\nOnly `phone_number` is required.\n"

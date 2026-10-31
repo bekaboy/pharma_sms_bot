@@ -28,6 +28,7 @@ func TestFunnelCallbackPayloadsAreRoutable(t *testing.T) {
 		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0", "org:abc123def456:licup",
 		"rep:orgs:0", "rep:r:abc123def456",
+		"rep:o:abc123def456", "rep:csv:abc123def456", "rep:prod:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
 
 		"choice:tpl:products", "choice:tpl:contacts",
@@ -74,6 +75,7 @@ func TestCallbackPayloadsFitTelegramLimit(t *testing.T) {
 		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0",
 		"rep:orgs:0", "rep:r:abc123def456",
+		"rep:o:abc123def456", "rep:csv:abc123def456", "rep:prod:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
 		"choice:tpl:products", "choice:upload:contacts",
 		"choice:manual:abc123def456", "choice:contacts:", "choice:review:",
@@ -217,6 +219,7 @@ func TestNavCallbackPayloadsRoute(t *testing.T) {
 		"ptype:medicine:0", "ptype:equipment:0", "prodskip:2",
 		"orgs:licv:0", "orgs:licm:0",
 		"rep:orgs:0", "rep:r:abc123def456",
+		"rep:o:abc123def456", "rep:csv:abc123def456", "rep:prod:abc123def456",
 		"rep:o:abc123def456:7", "rep:csv:abc123def456:7",
 		"staff:new",
 		"orgs:search", "orgs:new",

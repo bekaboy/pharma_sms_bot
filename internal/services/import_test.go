@@ -260,3 +260,51 @@ func TestIsSpreadsheet(t *testing.T) {
 		}
 	}
 }
+
+func TestProductPayloadEqualComparesOnlySuppliedFields(t *testing.T) {
+	stored := productPayload(Medicine{
+		Name: "Paracetamol 500mg", GenericName: "Paracetamol", Price: 12.5,
+		StockQty: 300, Category: "Analgesics", Manufacturer: "GSK",
+	})
+	partial := productPayload(Medicine{
+		Name: "Paracetamol 500mg", GenericName: "Paracetamol", Price: 12.5,
+		Fields: map[string]bool{"generic_name": true, "price": true},
+	})
+	if !productPayloadEqual(stored, partial) {
+		t.Error("a partial payload should ignore fields it did not supply")
+	}
+
+	changed := productPayload(Medicine{
+		Name: "Paracetamol 500mg", GenericName: "Paracetamol", Price: 13,
+		Fields: map[string]bool{"generic_name": true, "price": true},
+	})
+	if productPayloadEqual(stored, changed) {
+		t.Error("a supplied price change must be detected")
+	}
+
+	blankStock := productPayload(Medicine{
+		Name: "Paracetamol 500mg", GenericName: "Paracetamol", Price: 12.5,
+		StockQty: 0, Fields: map[string]bool{"stock_qty": true},
+	})
+	if productPayloadEqual(stored, blankStock) {
+		t.Error("a supplied blank stock cell must read as a change to zero")
+	}
+}
+
+func TestProductPayloadCarriesSuppliedFields(t *testing.T) {
+	payload := productPayload(Medicine{
+		Name: "Paracetamol", Fields: map[string]bool{"generic_name": true, "price": true},
+	})
+	fields := suppliedProductFields(payload)
+	if !fields["generic_name"] || !fields["price"] {
+		t.Fatalf("payload fields = %v", fields)
+	}
+	if fields["stock_qty"] {
+		t.Fatalf("payload marked an omitted field as supplied: %v", fields)
+	}
+
+	legacy := productPayload(Medicine{Name: "Paracetamol"})
+	if suppliedProductFields(legacy) != nil {
+		t.Fatal("a payload without fields must remain a legacy full update")
+	}
+}

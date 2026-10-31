@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -158,31 +159,84 @@ func applyProductRow(ctx context.Context, tx txRunner, companyID string, row Imp
 	// The update is keyed on the upsert key rather than the staged row id,
 	// because the snapshot stored the values, not the identity. A product whose
 	// name changed between staging and committing still lands correctly.
-	_, err := tx.Exec(ctx, `
-		UPDATE medicines
-		   SET name = $3, category = $4, unit = $5, price = $6, stock_qty = $7,
-		       expiry_date = $8, notes = $9, brand = $10, generic_name = $11,
-		       strength = $12, dosage_form = $13, manufacturer = $14, pack_size = $15,
-		       rx_required = $16, normalised_name = $2, stock_updated_at = now(),
-			       product_type = $17, equipment_name = $18, equipment_info = $19,
-			       origin_country = $20, bulk_price = $21, bulk_min_qty = $22,
-			       units_per_box = $23, boxes_per_carton = $24,
-			       raw_text = CASE WHEN $25 <> '' THEN $25 ELSE raw_text END
-			 WHERE company_id = $1 AND normalised_name = $2
-		`, companyID, row.Key,
-		stringOf(row.Payload["name"]), stringOf(row.Payload["category"]),
-		stringOf(row.Payload["unit"]), floatOf(row.Payload["price"]),
-		intOf(row.Payload["stock_qty"]), dateOf(row.Payload["expiry_date"]),
-		stringOf(row.Payload["notes"]), stringOf(row.Payload["brand"]),
-		stringOf(row.Payload["generic_name"]), stringOf(row.Payload["strength"]),
-		stringOf(row.Payload["dosage_form"]), stringOf(row.Payload["manufacturer"]),
-		stringOf(row.Payload["pack_size"]), boolOf(row.Payload["rx_required"]),
-		productType, stringOf(row.Payload["equipment_name"]),
-		stringOf(row.Payload["equipment_info"]), stringOf(row.Payload["origin_country"]),
-		floatOf(row.Payload["bulk_price"]), intOf(row.Payload["bulk_min_qty"]),
-		intOf(row.Payload["units_per_box"]), intOf(row.Payload["boxes_per_carton"]),
-		rawStringOf(row.Payload["raw_text"]))
+	fields := suppliedProductFields(row.Payload)
+	sets := []string{"normalised_name = $2"}
+	args := []any{companyID, row.Key}
+	add := func(column string, value any) {
+		args = append(args, value)
+		sets = append(sets, fmt.Sprintf("%s = $%d", column, len(args)))
+	}
+
+	if fields == nil || fields["name"] {
+		add("name", stringOf(row.Payload["name"]))
+	}
+	for _, column := range productUpdateColumns {
+		if fields != nil && !fields[column.field] {
+			continue
+		}
+		add(column.column, productUpdateValue(column.field, row.Payload))
+	}
+	if fields == nil || fields["stock_qty"] {
+		sets = append(sets, "stock_updated_at = now()")
+	}
+	if raw := rawStringOf(row.Payload["raw_text"]); raw != "" {
+		add("raw_text", raw)
+	}
+
+	query := "UPDATE medicines SET " + strings.Join(sets, ", ") +
+		" WHERE company_id = $1 AND normalised_name = $2"
+	_, err := tx.Exec(ctx, query, args...)
 	return err
+}
+
+type productUpdateColumn struct {
+	field  string
+	column string
+}
+
+var productUpdateColumns = []productUpdateColumn{
+	{"category", "category"},
+	{"unit", "unit"},
+	{"price", "price"},
+	{"stock_qty", "stock_qty"},
+	{"expiry_date", "expiry_date"},
+	{"notes", "notes"},
+	{"brand", "brand"},
+	{"generic_name", "generic_name"},
+	{"strength", "strength"},
+	{"dosage_form", "dosage_form"},
+	{"manufacturer", "manufacturer"},
+	{"pack_size", "pack_size"},
+	{"rx_required", "rx_required"},
+	{"product_type", "product_type"},
+	{"equipment_name", "equipment_name"},
+	{"equipment_info", "equipment_info"},
+	{"origin_country", "origin_country"},
+	{"bulk_price", "bulk_price"},
+	{"bulk_min_qty", "bulk_min_qty"},
+	{"units_per_box", "units_per_box"},
+	{"boxes_per_carton", "boxes_per_carton"},
+}
+
+func productUpdateValue(field string, payload map[string]any) any {
+	switch field {
+	case "price", "bulk_price":
+		return floatOf(payload[field])
+	case "stock_qty", "bulk_min_qty", "units_per_box", "boxes_per_carton":
+		return intOf(payload[field])
+	case "rx_required":
+		return boolOf(payload[field])
+	case "expiry_date":
+		return dateOf(payload[field])
+	case "product_type":
+		productType := strings.ToLower(strings.TrimSpace(stringOf(payload[field])))
+		if !ValidProductType(productType) || productType == "" {
+			return ProductTypeMedicine
+		}
+		return productType
+	default:
+		return stringOf(payload[field])
+	}
 }
 
 // applyContactRow inserts or updates one contact from a staged payload.
