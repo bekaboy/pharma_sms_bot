@@ -1,6 +1,6 @@
 # Admin Reports, Customer Contacts, and Import Alignment — Implementation Plan
 
-Status: API and bot deployed (`b23f7f2`, `8a69b23`); manual Telegram smoke test pending.
+Status: API, bot, and dashboard deployed (`0ad426f`, `3b5c5e1`, `ecebaba`); manual Telegram smoke test pending.
 Repositories:
 
 - Bot: `/home/paradox/sms platform/SMS/work/pharma_sms_bot`
@@ -11,13 +11,15 @@ Repositories:
 ## Deployment Log (2026-10-31)
 
 - Fresh backup: `backups/httpsms-20261031-165011.dump`; restored to a temporary database and key tables verified against the dump.
-- API `b23f7f2` is live on `pharma_lead_generator-6`; `/health`, `GET /v1/bulk-csv-files/summary`, `POST /v1/bulk-csv-files/contacts/check`, and the bulk append route were verified with the system user key.
+- API `0ad426f` is live on `pharma_lead_generator-6`; `74a289b` cleaned up bulk CSV error formatting and `0ad426f` removed a protobuf mutex copy in the receive path.
+- API verification: `/health` 200; summary 7 files / 1,579 unique / 0 invalid; contact check 2 inputs / 1 valid / 1 invalid / 1 present; summary returns 401 without a key and with an invalid key; `go build`, services tests, and handler integration tests pass (handler tests require a local API on `localhost:8000`).
 - `idx_bulk_csv_rows_phone` exists in production.
 - Disposable smoke test: created a CSV, appended one contact (revision 1 -> 2), verified counts, and deleted it; the active library is back to 7 files.
-- Bot `8a69b23` is live on `pharma-sms-bot`; `/health` is 200 and the webhook secret is configured (64 chars).
+- Bot `3b5c5e1` is live on `pharma-sms-bot` (feature code `8a69b23` plus documentation); `/health` is 200 and the webhook secret is configured (64 chars).
 - Live bot client check: summary 7 files / 1,579 unique contacts, list revision 14, and contact check returned the expected present/invalid counts.
-- Endpoint auth: summary returns 401 without a key and with an invalid key.
-- Dashboard `https://httpsms-dashboard.onrender.com` is 200; no web rebuild.
+- Dashboard `ecebaba` is live on `https://httpsms-dashboard.onrender.com`; `pnpm typecheck` and `pnpm build` pass after fixing the project references and eight type errors.
+- Security scrub: `deploy/env.example`, `deploy/zip-package/.env*`, `deploy/deploy.sh`, and the zip README no longer contain live credentials; real env files are mode `600`. Rotation is still recommended for the previously exposed Supabase, Upstash, R2, Telegram, and tunnel credentials, and for the predictable system API key.
+- Pre-existing API `go vet` debt remains (mostly non-constant format strings in upstream code); new code is clean.
 - Manual Telegram smoke test remains pending because it requires the operator account.
 
 ## 1. Goal
