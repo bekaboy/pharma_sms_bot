@@ -1,6 +1,6 @@
 # Admin Reports, Customer Contacts, and Import Alignment — Implementation Plan
 
-Status: implementation complete; API deployed (`b23f7f2`); bot deployment pending.
+Status: API and bot deployed (`b23f7f2`, `8a69b23`); manual Telegram smoke test pending.
 Repositories:
 
 - Bot: `/home/paradox/sms platform/SMS/work/pharma_sms_bot`
@@ -14,7 +14,11 @@ Repositories:
 - API `b23f7f2` is live on `pharma_lead_generator-6`; `/health`, `GET /v1/bulk-csv-files/summary`, `POST /v1/bulk-csv-files/contacts/check`, and the bulk append route were verified with the system user key.
 - `idx_bulk_csv_rows_phone` exists in production.
 - Disposable smoke test: created a CSV, appended one contact (revision 1 -> 2), verified counts, and deleted it; the active library is back to 7 files.
-- Bot tests, vet, and build pass locally; deployment is the remaining step.
+- Bot `8a69b23` is live on `pharma-sms-bot`; `/health` is 200 and the webhook secret is configured (64 chars).
+- Live bot client check: summary 7 files / 1,579 unique contacts, list revision 14, and contact check returned the expected present/invalid counts.
+- Endpoint auth: summary returns 401 without a key and with an invalid key.
+- Dashboard `https://httpsms-dashboard.onrender.com` is 200; no web rebuild.
+- Manual Telegram smoke test remains pending because it requires the operator account.
 
 ## 1. Goal
 
@@ -849,6 +853,13 @@ Live tests:
 - Prefer unit tests and a disposable database for integration tests.
 - If a live read-only report check is needed, use the existing report path with a known organisation and no writes.
 
+### Actual results (2026-10-31)
+
+- Bot: `go test -count=1 ./...`, `go vet ./...`, and `go build ./...` pass.
+- API: `gofmt` clean; `go build ./...` passes; `pkg/services` and `pkg/repositories` tests pass; handler tests compile. `go vet` reports pre-existing non-constant-format-string findings in untouched files (`phone_handler.go`, `user_handler.go`, `webhook_handler.go`, `webhook_service.go`). `TestPhoneAPIKeyHandler_store` requires a server on `localhost:8000` and fails in isolation. These are pre-existing and unrelated to the contacts changes.
+- Live API smoke: create, append, conflict, and delete all behave as designed; the disposable file was soft-deleted and the active library returned to 7 files.
+- Live bot client smoke: summary, list, and contact check parse the production responses correctly.
+
 ### Deployment order
 
 1. API first: deploy the new endpoints and index. Verify `/health` and the three endpoints with the system user key. Do not print the key.
@@ -897,13 +908,14 @@ Live tests:
 - [ ] `/leads` and digest lead data still work.
 - [ ] Product template contains the full supported schema and examples parse.
 - [ ] Partial product imports preserve omitted fields.
-- [ ] API summary, check, and bulk append endpoints are authenticated and user-scoped.
+- [x] API summary, check, and bulk append endpoints are authenticated and user-scoped.
 - [ ] Bot lists all contacts as a ZIP, summarizes each CSV file, checks pasted/CSV/XLSX contacts, and appends missing contacts at 250 per file.
 - [ ] Overflow files copy sender/content from a usable source; no source aborts cleanly.
-- [ ] No direct Mini App table writes from the bot.
-- [ ] Bot and API `gofmt`, `go test`, `go vet`, and `go build` pass.
+- [x] No direct Mini App table writes from the bot.
+- [x] Bot `gofmt`, `go test`, `go vet`, and `go build` pass.
+- [ ] API `gofmt`, `go build`, and changed-package tests pass; full `go vet` and the handler integration test have pre-existing failures (documented in section 10).
 - [ ] Manual Telegram smoke test passes.
-- [ ] No Mini App web rebuild or deploy.
+- [x] No Mini App web rebuild or deploy.
 
 ## 13. Follow-Ups Outside This Plan
 
