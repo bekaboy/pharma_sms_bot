@@ -117,7 +117,7 @@ func (h *AdminHandler) HandleProductRawEditText(c tb.Context) error {
 	if err != nil || state == nil || state.State != fsm.StateProductRawEdit {
 		return c.Send("The text editor has expired. Open the product again.")
 	}
-	product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 	if err != nil {
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("That product no longer exists.")
@@ -217,7 +217,7 @@ func (h *AdminHandler) handleProductRawCallback(c tb.Context, data string) error
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		product, err := h.supabase.ProductByShortID(ctx, short)
+		product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), short)
 		if err != nil {
 			return c.Send("Could not load that product.")
 		}
@@ -239,7 +239,7 @@ func (h *AdminHandler) handleProductRawCallback(c tb.Context, data string) error
 		if state.Data["product_short"] == "" {
 			return c.Send("Cancelled. Nothing was changed.")
 		}
-		product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+		product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 		if err != nil {
 			return c.Send("Cancelled. Nothing was changed.")
 		}
@@ -253,7 +253,7 @@ func (h *AdminHandler) handleProductRawCallback(c tb.Context, data string) error
 		if state == nil || state.State != fsm.StateProductRawEdit {
 			return c.Send("The text editor has expired. Open the product again.")
 		}
-		product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+		product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 		if err != nil {
 			return c.Send("That product no longer exists.")
 		}
@@ -305,7 +305,7 @@ func (h *AdminHandler) saveRawEdit(c tb.Context, ctx context.Context, userID int
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("❌ Could not read the pending changes. Open the product again.")
 	}
-	product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 	if err != nil {
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("That product no longer exists.")
@@ -320,7 +320,7 @@ func (h *AdminHandler) saveRawEdit(c tb.Context, ctx context.Context, userID int
 	}
 	h.fsm.ClearState(ctx, userID)
 
-	after, err := h.supabase.ProductByShortID(ctx, product.ID)
+	after, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), product.ID)
 	if err != nil {
 		return c.Send("✅ Saved, but the product could not be reloaded.")
 	}

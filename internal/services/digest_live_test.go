@@ -10,6 +10,7 @@ import (
 func TestDigestCountsAndOncePerDay(t *testing.T) {
 	c := liveClient(t)
 	ctx := context.Background()
+	ws := liveWorkspaceID(t, c)
 	senderID := createLiveCompany(t, c, "zz-digest-sender")
 	importerName := "zz-digest-importer"
 	importerID := createLiveCompany(t, c, importerName)
@@ -45,7 +46,7 @@ func TestDigestCountsAndOncePerDay(t *testing.T) {
 	}
 
 	since := time.Now().Add(-time.Hour)
-	d, err := c.BuildDigest(ctx, since)
+	d, err := c.BuildDigest(ctx, ws, since)
 	if err != nil {
 		t.Fatalf("digest: %v", err)
 	}
@@ -63,10 +64,10 @@ func TestDigestCountsAndOncePerDay(t *testing.T) {
 		t.Fatalf("stale importers = %v", d.StaleImporters)
 	}
 
-	if err := c.RecordDigest(ctx, d); err != nil {
+	if err := c.RecordDigest(ctx, ws, d); err != nil {
 		t.Fatalf("record digest: %v", err)
 	}
-	due, err := c.DigestDue(ctx, time.Now())
+	due, err := c.DigestDue(ctx, ws, time.Now())
 	if err != nil {
 		t.Fatalf("digest due: %v", err)
 	}

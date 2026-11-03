@@ -22,7 +22,7 @@ func (h *AdminHandler) handleOrgInviteCallback(c tb.Context, data string) error 
 	}
 	ctx := context.Background()
 
-	comp, err := h.supabase.ResolveCompany(ctx, parts[1])
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), parts[1])
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
 	}
@@ -51,7 +51,7 @@ func (h *AdminHandler) handleOrgInviteCallback(c tb.Context, data string) error 
 func (h *AdminHandler) showOrgInvite(c tb.Context, comp *services.Company) error {
 	ctx := context.Background()
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -92,7 +92,7 @@ func (h *AdminHandler) showOrgInvite(c tb.Context, comp *services.Company) error
 func (h *AdminHandler) sendOrgInviteSMS(c tb.Context, comp *services.Company) error {
 	ctx := context.Background()
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -122,9 +122,15 @@ func (h *AdminHandler) sendOrgInviteSMS(c tb.Context, comp *services.Company) er
 		return c.Send("❌ TELEGRAM_BOT_USERNAME is not set, so a deep link cannot be built.")
 	}
 
+	ws := h.workspaceID(c)
+	httpsms, err := h.httpsmsForWorkspace(context.Background(), ws)
+	if err != nil {
+		return c.Send(fmt.Sprintf("❌ Cannot send: %v", err))
+	}
+
 	body := fmt.Sprintf("%s invited you to manage their products on Telegram: %s", comp.Name, link)
 	requestID := fmt.Sprintf("orginvite-%s-%d", services.ShortID(comp.ID), time.Now().Unix())
-	if _, err := h.httpsms.SendSMS(ctx, phone, body, requestID); err != nil {
+	if _, err := httpsms.SendSMS(context.Background(), phone, body, requestID); err != nil {
 		return c.Send(fmt.Sprintf("❌ SMS to %s failed: %v", phone, err))
 	}
 	log.Printf("invite: SMS sent for %s to %s", services.ShortID(comp.ID), phone)

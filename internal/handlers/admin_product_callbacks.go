@@ -38,7 +38,9 @@ func (h *AdminHandler) handleProductCallback(c tb.Context, data string) error {
 		if direction == "next" {
 			offset = callbackPageSize
 		}
+		ws := h.workspaceID(c)
 		page, err := h.supabase.FindProducts(ctx, services.ProductQuery{
+			WorkspaceID:      ws,
 			MissingImageOnly: true,
 			Offset:           offset,
 			Limit:            callbackPageSize,
@@ -81,7 +83,7 @@ func (h *AdminHandler) handleProductItemCallback(c tb.Context, data string, ctx 
 	}
 	short, action := parts[1], parts[2]
 
-	product, err := h.supabase.ProductByShortID(ctx, short)
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), short)
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Product not found", ShowAlert: true})
 	}

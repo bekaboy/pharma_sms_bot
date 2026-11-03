@@ -68,7 +68,7 @@ func (h *AdminHandler) HandleProductPasteText(c tb.Context) error {
 
 	if strings.EqualFold(strings.TrimSpace(c.Text()), "cancel") {
 		_ = h.fsm.ClearState(ctx, userID)
-		comp, err := h.supabase.GetCompanyByID(ctx, companyID)
+		comp, err := h.supabase.GetCompanyByID(ctx, h.workspaceID(c), companyID)
 		if err != nil {
 			return c.Send("Paste cancelled.")
 		}
@@ -93,7 +93,7 @@ func (h *AdminHandler) HandleProductPasteText(c tb.Context) error {
 		return h.sendPasteRetry(c, short, "❌ Could not stage those products: "+err.Error(), nil)
 	}
 
-	comp, err := h.supabase.GetCompanyByID(ctx, companyID)
+	comp, err := h.supabase.GetCompanyByID(ctx, h.workspaceID(c), companyID)
 	if err != nil {
 		return c.Send("The products were staged, but I could not load the organisation. Open its Products screen to continue.")
 	}

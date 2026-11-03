@@ -17,6 +17,7 @@ import (
 // CompanyProfile is the full detail view of an organisation.
 type CompanyProfile struct {
 	Company
+	WorkspaceID      string
 	Status           string
 	OrgType          string
 	TINNumber        string
@@ -45,11 +46,14 @@ type CompanyProfile struct {
 // The counts are correlated subqueries rather than separate calls per field: the
 // detail view needs all of them at once, and three round trips per keystroke on
 // a repeated keyboard would be wasteful.
-func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID string) (*CompanyProfile, error) {
+func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, workspaceID, companyID string) (*CompanyProfile, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrNotFound
+	}
 	var p CompanyProfile
 	err := c.pool.QueryRow(ctx, `
 		SELECT co.id, co.name, COALESCE(co.telegram_chat_id, 0), co.api_key, co.invite_code, co.created_at,
-		       co.status, COALESCE(co.org_type,''), COALESCE(co.tin_number,''),
+		       co.workspace_id, co.status, COALESCE(co.org_type,''), COALESCE(co.tin_number,''),
 		       COALESCE(co.location,''), COALESCE(co.address,''), COALESCE(co.phone,''),
 		       COALESCE(co.email,''), COALESCE(co.website,''), COALESCE(co.description,''),
 		       COALESCE(co.license_number,''), COALESCE(co.license_type,''),
@@ -59,9 +63,9 @@ func (c *SupabaseClient) LoadCompanyProfile(ctx context.Context, companyID strin
 		       (SELECT count(*) FROM medicines m  WHERE m.company_id = co.id),
 		       (SELECT count(*) FROM buyers   b  WHERE b.company_id = co.id AND b.opt_in)
 		  FROM companies co
-		 WHERE co.id = $1 AND co.deleted_at IS NULL
-	`, companyID).Scan(&p.ID, &p.Name, &p.TelegramChatID, &p.APIKey, &p.InviteCode, &p.CreatedAt,
-		&p.Status, &p.OrgType, &p.TINNumber,
+		 WHERE co.id = $1 AND co.workspace_id = $2 AND co.deleted_at IS NULL
+	`, companyID, workspaceID).Scan(&p.ID, &p.Name, &p.TelegramChatID, &p.APIKey, &p.InviteCode, &p.CreatedAt,
+		&p.WorkspaceID, &p.Status, &p.OrgType, &p.TINNumber,
 		&p.Location, &p.Address, &p.Phone, &p.Email, &p.Website, &p.Description,
 		&p.LicenseNumber, &p.LicenseType, &p.LicenseIssuedAt, &p.LicenseExpiresAt,
 		&p.LicenseMediaID, &p.LogoMediaID, &p.Notes, &p.ProfileComplete, &p.PromotionsPaused,
@@ -236,15 +240,15 @@ func (c *SupabaseClient) UpdateCompanyProfile(ctx context.Context, companyID str
 // Accepting all three matters because the short id is what inline buttons carry,
 // while an invite code is what an older message or a printed note would contain,
 // and there is no reason to make the operator remember which is which.
-func (c *SupabaseClient) ResolveCompany(ctx context.Context, ref string) (*Company, error) {
+func (c *SupabaseClient) ResolveCompany(ctx context.Context, workspaceID, ref string) (*Company, error) {
 	ref = strings.TrimSpace(ref)
-	if ref == "" {
+	if ref == "" || strings.TrimSpace(workspaceID) == "" {
 		return nil, ErrNotFound
 	}
 
 	normalized := NormalizeShortID(ref)
 	if normalized == strings.ToLower(ref) || len(normalized) >= ShortIDLength {
-		if comp, err := c.GetCompanyByShortID(ctx, normalized); err == nil {
+		if comp, err := c.GetCompanyByShortIDInWorkspace(ctx, workspaceID, normalized); err == nil {
 			return comp, nil
 		} else if !errors.Is(err, ErrNotFound) {
 			return nil, err
@@ -254,7 +258,7 @@ func (c *SupabaseClient) ResolveCompany(ctx context.Context, ref string) (*Compa
 	// Fall back to a direct uuid match, which GetCompanyByShortID will not find
 	// because the short id is only the first 12 characters.
 	if len(normalized) == 32 {
-		comp, err := c.GetCompanyByID(ctx, strings.TrimSpace(ref))
+		comp, err := c.GetCompanyByID(ctx, workspaceID, strings.TrimSpace(ref))
 		if err == nil {
 			return comp, nil
 		}
@@ -263,7 +267,61 @@ func (c *SupabaseClient) ResolveCompany(ctx context.Context, ref string) (*Compa
 		}
 	}
 
-	return c.GetCompanyByInviteCode(ctx, ref)
+	return c.GetCompanyByInviteCodeInWorkspace(ctx, workspaceID, ref)
+}
+
+// GetCompanyByInviteCodeInWorkspace resolves an organisation by invite code inside one workspace.
+func (c *SupabaseClient) GetCompanyByInviteCodeInWorkspace(ctx context.Context, workspaceID, code string) (*Company, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrNotFound
+	}
+	var comp Company
+	err := c.pool.QueryRow(ctx, `
+		SELECT id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
+		FROM companies WHERE invite_code = $1 AND workspace_id = $2 AND deleted_at IS NULL
+	`, strings.ToUpper(strings.TrimSpace(code)), workspaceID).Scan(&comp.ID, &comp.Name,
+		&comp.TelegramChatID, &comp.APIKey, &comp.InviteCode, &comp.CreatedAt)
+	if errors.Is(err, errNoRowsSentinel) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &comp, nil
+}
+
+// ResolveCompanyInWorkspace resolves a reference inside one workspace.
+//
+// This is the tenant-scoped version used by admin handlers: a short ID, UUID or
+// invite code from another workspace must resolve to "not found" so an admin
+// can never accidentally operate on another tenant's data.
+func (c *SupabaseClient) ResolveCompanyInWorkspace(ctx context.Context, workspaceID, ref string) (*Company, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrNotFound
+	}
+
+	normalized := NormalizeShortID(ref)
+	if normalized == strings.ToLower(ref) || len(normalized) >= ShortIDLength {
+		if comp, err := c.GetCompanyByShortIDInWorkspace(ctx, workspaceID, normalized); err == nil {
+			return comp, nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+
+	// Fall back to a direct uuid match.
+	if len(normalized) == 32 {
+		comp, err := c.GetCompanyByID(ctx, workspaceID, strings.TrimSpace(ref))
+		if err == nil {
+			return comp, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+	}
+
+	return c.GetCompanyByInviteCodeInWorkspace(ctx, workspaceID, ref)
 }
 
 // inviteAlphabet avoids vowels so a code cannot spell a word, and omits the

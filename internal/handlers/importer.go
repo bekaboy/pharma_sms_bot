@@ -306,7 +306,7 @@ func promotionMark(status string) string {
 }
 
 func (h *ImporterHandler) ownedProduct(c tb.Context, profile *services.CompanyProfile, short string) (*services.MedicineListItem, bool) {
-	product, err := h.supabase.ProductByShortID(context.Background(), short)
+	product, err := h.supabase.ProductByShortID(context.Background(), profile.WorkspaceID, short)
 	if errors.Is(err, services.ErrNotFound) {
 		_ = c.Respond(&tb.CallbackResponse{Text: "Product not found", ShowAlert: true})
 		return nil, false

@@ -106,7 +106,7 @@ func TestBuildContactsZIPIncludesPerFileAndCombinedExports(t *testing.T) {
 			{ID: "f2", Name: "Second", OriginalFilename: "contacts.csv", RowCount: 1, UpdatedAt: now},
 		},
 	}
-	data, err := h.buildContactsZIP(t.Context(), summary)
+	data, err := h.buildContactsZIP(t.Context(), "", summary)
 	if err != nil {
 		t.Fatal(err)
 	}

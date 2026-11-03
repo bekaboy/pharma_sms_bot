@@ -219,7 +219,7 @@ func (h *AdminHandler) handleOrgCommand(c tb.Context) error {
 	}
 
 	ctx := context.Background()
-	comp, err := h.supabase.ResolveCompany(ctx, a[0])
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), a[0])
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Send(fmt.Sprintf("No organisation matches %q.", a[0]))
 	}
@@ -294,7 +294,7 @@ func (h *AdminHandler) showOrgProfile(c tb.Context, comp *services.Company) erro
 	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(comp.ID))
 	h.clearLicenceUploadState(ctx, c.Sender().ID)
 
-	p, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	p, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}

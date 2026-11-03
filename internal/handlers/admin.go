@@ -84,6 +84,90 @@ func NewAdminHandler(bot *tb.Bot, supabase *services.SupabaseClient, manager *fs
 	}
 }
 
+// workspaceID is the tenant every query in this update must be scoped to.
+//
+// Handlers behind GuardAdmin are guaranteed to have one: the guard resolves the
+// same membership. An empty value is treated as "no data" rather than "all
+// data" by every caller, so a transient lookup failure cannot widen access.
+func (h *AdminHandler) workspaceID(c tb.Context) string {
+	if h.authz == nil {
+		return ""
+	}
+	return h.authz.WorkspaceID(context.Background(), c.Sender().ID)
+}
+
+// requireWorkspace answers the caller when no tenant could be resolved.
+func (h *AdminHandler) requireWorkspace(c tb.Context) (string, bool) {
+	ws := h.workspaceID(c)
+	if ws == "" {
+		_ = c.Send("⛔️ Your account is not attached to a workspace. Ask an administrator to re-add you.")
+		return "", false
+	}
+	return ws, true
+}
+
+// workspaceForTelegram resolves the workspace a Telegram user belongs to. It is
+// the fallback for handlers that do not carry the admin authorizer, so they can
+// still scope their queries instead of reading across every tenant.
+func workspaceForTelegram(ctx context.Context, supabase *services.SupabaseClient, c tb.Context) (string, error) {
+	ws, err := supabase.GetWorkspaceByTelegramID(ctx, c.Sender().ID)
+	if err != nil {
+		return "", err
+	}
+	return ws.ID, nil
+}
+
+// csvForWorkspace returns the contact-library API client for a workspace.
+//
+// The library is scoped by httpSMS API key, so one admin's key would list the
+// other admin's uploaded CSV files. Each workspace therefore builds its own
+// client from its own key.
+//
+// bulkCSV is a test override only. Production wiring must leave it nil: a
+// global client would cross the tenant boundary.
+func (h *AdminHandler) csvForWorkspace(ctx context.Context, workspaceID string) (*services.BulkCSVClient, error) {
+	if h.bulkCSV != nil {
+		return h.bulkCSV, nil
+	}
+	_, apiKey, _, err := h.supabase.WorkspaceSender(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, fmt.Errorf("workspace %s has no httpSMS API key", workspaceID)
+	}
+	return services.NewBulkCSVClient(h.cfg.HTTPSMSAPIURL, apiKey), nil
+}
+
+// httpsmsForWorkspace returns an HTTPSMSClient configured for the workspace's
+// sender number and API key. It refuses to send if the phone is not registered
+// under that workspace's httpSMS account, which prevents the silent failure
+// where a message is accepted by the API but never reaches a handset.
+func (h *AdminHandler) httpsmsForWorkspace(ctx context.Context, workspaceID string) (*services.HTTPSMSClient, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, fmt.Errorf("no workspace")
+	}
+	userID, apiKey, from, err := h.supabase.WorkspaceSender(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, fmt.Errorf("workspace %s has no httpSMS API key", workspaceID)
+	}
+
+	// Verify the sender number is actually paired under this httpSMS account.
+	// Without this, messages are stored but never delivered (no phone polls).
+	registered, err := h.supabase.PhoneRegistered(ctx, userID, from)
+	if err != nil {
+		return nil, err
+	}
+	if !registered {
+		return nil, fmt.Errorf("sender %s is not registered under workspace %s; pair the phone in the Android app first", from, workspaceID)
+	}
+
+	return services.NewHTTPSMSClient(h.cfg.HTTPSMSAPIURL, apiKey, from), nil
+}
+
 func (h *AdminHandler) RegisterRoutes() {
 	g := h.authz.GuardAdmin
 
@@ -196,7 +280,11 @@ func (h *AdminHandler) notifyOwner(ctx context.Context, org *services.Company, s
 }
 
 func (h *AdminHandler) findOrg(c tb.Context, code string) (*services.Company, error) {
-	orgs, err := h.supabase.ListCompaniesByStatus(context.Background(), "")
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil, fmt.Errorf("no workspace")
+	}
+	orgs, err := h.supabase.ListCompaniesByStatus(context.Background(), ws, "")
 	if err != nil {
 		return nil, fmt.Errorf("could not load organisations")
 	}
@@ -215,7 +303,11 @@ func (h *AdminHandler) handleSubmissions(c tb.Context) error {
 
 	companyFilter := ""
 	if a := args(c); len(a) > 0 {
-		orgs, err := h.supabase.ListCompaniesByStatus(ctx, "")
+		ws, ok := h.requireWorkspace(c)
+		if !ok {
+			return nil
+		}
+		orgs, err := h.supabase.ListCompaniesByStatus(ctx, ws, "")
 		if err != nil {
 			return c.Send("Could not load organisations.")
 		}
@@ -231,12 +323,13 @@ func (h *AdminHandler) handleSubmissions(c tb.Context) error {
 		}
 	}
 
-	items, err := h.supabase.ListSubmissions(ctx, companyFilter, 25)
+	ws := h.workspaceID(c)
+	items, err := h.supabase.ListSubmissions(ctx, ws, companyFilter, 25)
 	if err != nil {
 		return c.Send("Could not load submissions.")
 	}
 
-	total, _ := h.supabase.CountSubmissions(ctx)
+	total, _ := h.supabase.CountSubmissions(ctx, ws)
 	if len(items) == 0 {
 		return c.Send("✅ No products are waiting for review.")
 	}
@@ -299,7 +392,11 @@ func (h *AdminHandler) handleSubmission(c tb.Context) error {
 // ===================== Staff =====================
 
 func (h *AdminHandler) handleStaff(c tb.Context) error {
-	staff, err := h.supabase.ListStaff(context.Background())
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	staff, err := h.supabase.ListStaff(context.Background(), ws)
 	if err != nil {
 		return c.Send("❌ Could not load admins.", errorButtons(dashStaff), tb.ModeMarkdown)
 	}
@@ -366,7 +463,7 @@ func (h *AdminHandler) HandleStaffAddText(c tb.Context, text string) error {
 		return c.Send("Role must be `admin`, `operator`, or `viewer`.", adminPromptKeyboard(""), tb.ModeMarkdown)
 	}
 
-	if err := h.supabase.AddStaff(ctx, ids[0], role); err != nil {
+	if err := h.supabase.AddStaff(ctx, h.workspaceID(c), ids[0], role); err != nil {
 		return c.Send("❌ Could not add admin: "+err.Error(), adminPromptKeyboard(""), tb.ModeMarkdown)
 	}
 	h.fsm.ClearState(ctx, c.Sender().ID)
@@ -397,7 +494,7 @@ func (h *AdminHandler) handleStaffAdd(c tb.Context) error {
 
 	ctx := context.Background()
 	for _, id := range ids {
-		if err := h.supabase.AddStaff(ctx, id, role); err != nil {
+		if err := h.supabase.AddStaff(ctx, h.workspaceID(c), id, role); err != nil {
 			return c.Send("Could not add admin: " + err.Error())
 		}
 	}
@@ -418,7 +515,11 @@ func (h *AdminHandler) handleStaffRemove(c tb.Context) error {
 
 	// Refuse to remove the last admin, which would lock everyone out.
 	ctx := context.Background()
-	staff, _ := h.supabase.ListStaff(ctx)
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	staff, _ := h.supabase.ListStaff(ctx, ws)
 	for _, id := range ids {
 		if lastAdminBlocked(staff, id, "") {
 			return c.Send("That is the last admin. Add another before removing this one.")
@@ -426,7 +527,7 @@ func (h *AdminHandler) handleStaffRemove(c tb.Context) error {
 	}
 
 	for _, id := range ids {
-		if err := h.supabase.SetStaffActive(ctx, id, false); err != nil {
+		if err := h.supabase.SetStaffActive(ctx, ws, id, false); err != nil {
 			return c.Send("Could not remove: " + err.Error())
 		}
 	}
@@ -450,11 +551,15 @@ func (h *AdminHandler) handleStaffRole(c tb.Context) error {
 		return c.Send("Role must be admin, operator, or viewer.")
 	}
 	ctx := context.Background()
-	staff, _ := h.supabase.ListStaff(ctx)
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	staff, _ := h.supabase.ListStaff(ctx, ws)
 	if lastAdminBlocked(staff, ids[0], role) {
 		return c.Send("That is the last admin. Add another before changing this role.")
 	}
-	if err := h.supabase.SetStaffRole(ctx, ids[0], role); err != nil {
+	if err := h.supabase.SetStaffRole(ctx, ws, ids[0], role); err != nil {
 		return c.Send("Could not set role: " + err.Error())
 	}
 	h.authz.Refresh(ctx)

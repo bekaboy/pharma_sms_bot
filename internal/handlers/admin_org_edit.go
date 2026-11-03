@@ -46,7 +46,7 @@ func orgEditFieldByKey(key string) (orgEditField, bool) {
 func (h *AdminHandler) showOrgEditMenu(c tb.Context, companyID string) error {
 	ctx := context.Background()
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, companyID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), companyID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -82,7 +82,7 @@ func (h *AdminHandler) startOrgEditField(c tb.Context, companyID, key string) er
 	if !ok {
 		return c.Send("That field cannot be edited from here.")
 	}
-	profile, err := h.supabase.LoadCompanyProfile(ctx, companyID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), companyID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -109,7 +109,7 @@ func (h *AdminHandler) promptOrgEditField(c tb.Context, ctx context.Context, use
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("That edit expired. Open the organisation again.")
 	}
-	profile, err := h.supabase.LoadCompanyProfile(ctx, companyID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), companyID)
 	if err != nil {
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("Could not load that organisation.")
@@ -360,7 +360,7 @@ func formatLicenceDate(t *time.Time) string {
 func (h *AdminHandler) sendOrgLicence(c tb.Context, comp *services.Company) error {
 	ctx := context.Background()
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}

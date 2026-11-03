@@ -161,8 +161,8 @@ func lastAdminBlocked(staff []services.Staff, target int64, newRole string) bool
 	return false
 }
 
-func (h *AdminHandler) findStaff(ctx context.Context, id int64) (services.Staff, []services.Staff, error) {
-	staff, err := h.supabase.ListStaff(ctx)
+func (h *AdminHandler) findStaff(ctx context.Context, workspaceID string, id int64) (services.Staff, []services.Staff, error) {
+	staff, err := h.supabase.ListStaff(ctx, workspaceID)
 	if err != nil {
 		return services.Staff{}, nil, err
 	}
@@ -175,7 +175,7 @@ func (h *AdminHandler) findStaff(ctx context.Context, id int64) (services.Staff,
 }
 
 func (h *AdminHandler) renderStaffMember(c tb.Context, id int64) error {
-	s, _, err := h.findStaff(context.Background(), id)
+	s, _, err := h.findStaff(context.Background(), h.workspaceID(c), id)
 	if errors.Is(err, services.ErrNotFound) {
 		return h.handleStaff(c)
 	}
@@ -194,7 +194,7 @@ func (h *AdminHandler) renderStaffMember(c tb.Context, id int64) error {
 }
 
 func (h *AdminHandler) renderStaffRolePicker(c tb.Context, id int64) error {
-	s, _, err := h.findStaff(context.Background(), id)
+	s, _, err := h.findStaff(context.Background(), h.workspaceID(c), id)
 	if errors.Is(err, services.ErrNotFound) {
 		return h.handleStaff(c)
 	}
@@ -217,7 +217,7 @@ func (h *AdminHandler) renderStaffRolePicker(c tb.Context, id int64) error {
 
 func (h *AdminHandler) setStaffRoleFromCallback(c tb.Context, id int64, role string) error {
 	ctx := context.Background()
-	_, staff, err := h.findStaff(ctx, id)
+	_, staff, err := h.findStaff(ctx, h.workspaceID(c), id)
 	if err != nil {
 		return c.Send("❌ Could not load that admin.", errorButtons(dashStaff), tb.ModeMarkdown)
 	}
@@ -225,7 +225,7 @@ func (h *AdminHandler) setStaffRoleFromCallback(c tb.Context, id int64, role str
 		return c.Send("❌ That is the last admin. Add another admin before changing this role.",
 			inlineRows([]tb.Btn{{Text: "◀ Back", Data: fmt.Sprintf("staff:view:%d", id)}}), tb.ModeMarkdown)
 	}
-	if err := h.supabase.SetStaffRole(ctx, id, role); err != nil {
+	if err := h.supabase.SetStaffRole(ctx, h.workspaceID(c), id, role); err != nil {
 		return c.Send("❌ Could not set role: "+err.Error(), errorButtons(dashStaff), tb.ModeMarkdown)
 	}
 	h.authz.Refresh(ctx)
@@ -233,7 +233,7 @@ func (h *AdminHandler) setStaffRoleFromCallback(c tb.Context, id int64, role str
 }
 
 func (h *AdminHandler) confirmStaffRemoval(c tb.Context, id int64) error {
-	s, staff, err := h.findStaff(context.Background(), id)
+	s, staff, err := h.findStaff(context.Background(), h.workspaceID(c), id)
 	if errors.Is(err, services.ErrNotFound) {
 		return h.handleStaff(c)
 	}
@@ -256,7 +256,7 @@ func (h *AdminHandler) confirmStaffRemoval(c tb.Context, id int64) error {
 
 func (h *AdminHandler) removeStaffFromCallback(c tb.Context, id int64) error {
 	ctx := context.Background()
-	_, staff, err := h.findStaff(ctx, id)
+	_, staff, err := h.findStaff(ctx, h.workspaceID(c), id)
 	if err != nil {
 		return c.Send("❌ Could not load that admin.", errorButtons(dashStaff), tb.ModeMarkdown)
 	}
@@ -264,7 +264,7 @@ func (h *AdminHandler) removeStaffFromCallback(c tb.Context, id int64) error {
 		return c.Send("❌ That is the last admin. Add another admin before removing this one.",
 			inlineRows([]tb.Btn{{Text: "◀ Back", Data: fmt.Sprintf("staff:view:%d", id)}}), tb.ModeMarkdown)
 	}
-	if err := h.supabase.SetStaffActive(ctx, id, false); err != nil {
+	if err := h.supabase.SetStaffActive(ctx, h.workspaceID(c), id, false); err != nil {
 		return c.Send("❌ Could not remove: "+err.Error(), errorButtons(dashStaff), tb.ModeMarkdown)
 	}
 	h.authz.Refresh(ctx)

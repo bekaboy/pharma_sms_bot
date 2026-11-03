@@ -19,18 +19,21 @@ var ErrNotFound = errors.New("not found")
 // ===================== Staff =====================
 
 type Staff struct {
-	TelegramID int64     `json:"telegram_id"`
-	Name       string    `json:"name"`
-	Role       string    `json:"role"`
-	Active     bool      `json:"active"`
-	CreatedAt  time.Time `json:"created_at"`
+	TelegramID  int64     `json:"telegram_id"`
+	Name        string    `json:"name"`
+	Role        string    `json:"role"`
+	Active      bool      `json:"active"`
+	WorkspaceID string    `json:"workspace_id"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
-func (c *SupabaseClient) ListStaff(ctx context.Context) ([]Staff, error) {
+// ListStaff returns the members of one workspace. Every admin screen calls this
+// with the caller's workspace, so one admin can never see the other's staff.
+func (c *SupabaseClient) ListStaff(ctx context.Context, workspaceID string) ([]Staff, error) {
 	rows, err := c.pool.Query(ctx, `
-		SELECT telegram_id, name, role, active, created_at
-		FROM staff WHERE active = true ORDER BY created_at
-	`)
+		SELECT telegram_id, name, role, active, workspace_id, created_at
+		FROM staff WHERE active = true AND workspace_id = $1 ORDER BY created_at
+	`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +42,8 @@ func (c *SupabaseClient) ListStaff(ctx context.Context) ([]Staff, error) {
 	var out []Staff
 	for rows.Next() {
 		var s Staff
-		if err := rows.Scan(&s.TelegramID, &s.Name, &s.Role, &s.Active, &s.CreatedAt); err != nil {
+		if err := rows.Scan(&s.TelegramID, &s.Name, &s.Role, &s.Active,
+			&s.WorkspaceID, &s.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -47,15 +51,20 @@ func (c *SupabaseClient) ListStaff(ctx context.Context) ([]Staff, error) {
 	return out, rows.Err()
 }
 
-// EnsureStaff inserts an admin if absent so a bootstrap ID is remembered even
-// after ADMIN_TELEGRAM_IDS is cleared.
 // EnsureStaff inserts or reactivates a bootstrap admin from the env allowlist.
 // The source column marks the row so revoking an id from ADMIN_TELEGRAM_IDS
 // can actually deactivate it on the next boot.
+//
+// The workspace is the one the admin owns, so a bootstrap id only ever seeds
+// itself into its own tenant. An id with no workspace inserts nothing.
 func (c *SupabaseClient) EnsureStaff(ctx context.Context, telegramID int64, role string) error {
 	_, err := c.pool.Exec(ctx, `
-		INSERT INTO staff (telegram_id, name, role, source) VALUES ($1, '', $2, 'bootstrap')
-		ON CONFLICT (telegram_id) DO UPDATE SET active = true, source = 'bootstrap'
+		INSERT INTO staff (telegram_id, name, role, source, workspace_id)
+		SELECT $1, '', $2, 'bootstrap', w.id
+		  FROM workspaces w
+		 WHERE w.owner_telegram_id = $1
+		ON CONFLICT (telegram_id) DO UPDATE
+		   SET active = true, source = 'bootstrap'
 	`, telegramID, role)
 	return err
 }
@@ -89,17 +98,25 @@ func (c *SupabaseClient) RevokeBootstrapStaff(ctx context.Context, keep map[int6
 	return int(tag.RowsAffected()), nil
 }
 
-// AddStaff grants access manually; these rows are never auto-revoked.
-func (c *SupabaseClient) AddStaff(ctx context.Context, telegramID int64, role string) error {
+// AddStaff grants access manually; these rows are never auto-revoked. The
+// workspace is fixed at insert time and a conflict cannot move an existing
+// member to another tenant.
+func (c *SupabaseClient) AddStaff(ctx context.Context, workspaceID string, telegramID int64, role string) error {
 	_, err := c.pool.Exec(ctx, `
-		INSERT INTO staff (telegram_id, name, role, source) VALUES ($1, '', $2, 'manual')
-		ON CONFLICT (telegram_id) DO UPDATE SET role = EXCLUDED.role, active = true
-	`, telegramID, role)
+		INSERT INTO staff (telegram_id, name, role, source, workspace_id)
+		VALUES ($1, '', $2, 'manual', $3)
+		ON CONFLICT (telegram_id) DO UPDATE
+		   SET role = EXCLUDED.role, active = true
+		 WHERE staff.workspace_id = EXCLUDED.workspace_id
+	`, telegramID, role, workspaceID)
 	return err
 }
 
-func (c *SupabaseClient) SetStaffActive(ctx context.Context, telegramID int64, active bool) error {
-	tag, err := c.pool.Exec(ctx, `UPDATE staff SET active = $2 WHERE telegram_id = $1`, telegramID, active)
+func (c *SupabaseClient) SetStaffActive(ctx context.Context, workspaceID string, telegramID int64, active bool) error {
+	tag, err := c.pool.Exec(ctx, `
+		UPDATE staff SET active = $3
+		 WHERE telegram_id = $1 AND workspace_id = $2
+	`, telegramID, workspaceID, active)
 	if err != nil {
 		return err
 	}
@@ -109,13 +126,16 @@ func (c *SupabaseClient) SetStaffActive(ctx context.Context, telegramID int64, a
 	return nil
 }
 
-func (c *SupabaseClient) SetStaffRole(ctx context.Context, telegramID int64, role string) error {
+func (c *SupabaseClient) SetStaffRole(ctx context.Context, workspaceID string, telegramID int64, role string) error {
 	switch role {
 	case "admin", "operator", "viewer":
 	default:
 		return fmt.Errorf("unknown role %q", role)
 	}
-	tag, err := c.pool.Exec(ctx, `UPDATE staff SET role = $2 WHERE telegram_id = $1`, telegramID, role)
+	tag, err := c.pool.Exec(ctx, `
+		UPDATE staff SET role = $3
+		 WHERE telegram_id = $1 AND workspace_id = $2
+	`, telegramID, workspaceID, role)
 	if err != nil {
 		return err
 	}
@@ -134,9 +154,9 @@ const (
 	CompanyDeleted   = "deleted"
 )
 
-// CreateCompany registers a new organisation. The chat is deliberately empty:
-// the owner binds it later with /start <invite code>.
-func (c *SupabaseClient) CreateCompany(ctx context.Context, name, notes string, byAdmin int64) (*Company, error) {
+// CreateCompany registers a new organisation in the caller's workspace. The
+// chat is deliberately empty: the owner binds it later with /start <invite code>.
+func (c *SupabaseClient) CreateCompany(ctx context.Context, workspaceID, name, notes string, byAdmin int64) (*Company, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("company name is required")
@@ -145,10 +165,10 @@ func (c *SupabaseClient) CreateCompany(ctx context.Context, name, notes string, 
 	// telegram_chat_id is NOT NULL-able but must be unique; 0 is used as the
 	// "not bound yet" sentinel and is rewritten when the owner registers.
 	row := c.pool.QueryRow(ctx, `
-		INSERT INTO companies (name, telegram_chat_id, notes, status)
-		VALUES ($1, NULL, $2, $3)
+		INSERT INTO companies (name, telegram_chat_id, notes, status, workspace_id)
+		VALUES ($1, NULL, $2, $3, $4)
 		RETURNING id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
-	`, name, notes, CompanyPending)
+	`, name, notes, CompanyPending, workspaceID)
 
 	var comp Company
 	if err := row.Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey,
@@ -168,13 +188,13 @@ func (c *SupabaseClient) CreateCompany(ctx context.Context, name, notes string, 
 // past the hundredth. New code should use FindCompanies, which pages and
 // searches; this is kept for the small, bounded callers that genuinely want
 // every row.
-func (c *SupabaseClient) ListCompaniesByStatus(ctx context.Context, status string) ([]Company, error) {
+func (c *SupabaseClient) ListCompaniesByStatus(ctx context.Context, workspaceID, status string) ([]Company, error) {
 	query := `
 		SELECT id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
-		FROM companies WHERE deleted_at IS NULL`
-	args := []any{}
+		FROM companies WHERE deleted_at IS NULL AND workspace_id = $1`
+	args := []any{workspaceID}
 	if status != "" {
-		query += ` AND status = $1`
+		query += ` AND status = $2`
 		args = append(args, status)
 	}
 	query += ` ORDER BY created_at DESC LIMIT 100`
@@ -197,12 +217,15 @@ func (c *SupabaseClient) ListCompaniesByStatus(ctx context.Context, status strin
 	return out, rows.Err()
 }
 
-func (c *SupabaseClient) GetCompanyByID(ctx context.Context, id string) (*Company, error) {
+// GetCompanyByID loads an organisation inside a workspace. The workspace
+// predicate is the security boundary: a UUID from another tenant resolves to
+// ErrNotFound, exactly like a UUID that does not exist.
+func (c *SupabaseClient) GetCompanyByID(ctx context.Context, workspaceID, id string) (*Company, error) {
 	var comp Company
 	err := c.pool.QueryRow(ctx, `
 		SELECT id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
-		FROM companies WHERE id = $1 AND deleted_at IS NULL
-	`, id).Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey, &comp.InviteCode, &comp.CreatedAt)
+		FROM companies WHERE id = $1 AND workspace_id = $2 AND deleted_at IS NULL
+	`, id, workspaceID).Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey, &comp.InviteCode, &comp.CreatedAt)
 	if errors.Is(err, errNoRowsSentinel) {
 		return nil, ErrNotFound
 	}
@@ -399,10 +422,12 @@ func (c *SupabaseClient) ProductMediaKeys(ctx context.Context, productID string)
 }
 
 // CountCompaniesByStatus powers the admin dashboard.
-func (c *SupabaseClient) CountCompaniesByStatus(ctx context.Context) (map[string]int, error) {
+func (c *SupabaseClient) CountCompaniesByStatus(ctx context.Context, workspaceID string) (map[string]int, error) {
 	rows, err := c.pool.Query(ctx, `
-		SELECT status, COUNT(*) FROM companies WHERE deleted_at IS NULL GROUP BY status
-	`)
+		SELECT status, COUNT(*) FROM companies
+		 WHERE deleted_at IS NULL AND workspace_id = $1
+		 GROUP BY status
+	`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -439,8 +464,10 @@ func (c *SupabaseClient) audit(ctx context.Context, actor int64, action, table, 
 		}
 	}
 	_, _ = c.pool.Exec(ctx, `
-		INSERT INTO audit_log (staff_telegram_id, action, target_table, target_id, details)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO audit_log (staff_telegram_id, action, target_table, target_id, details, workspace_id)
+		VALUES ($1, $2, $3, $4, $5,
+		        COALESCE((SELECT workspace_id FROM staff WHERE telegram_id = $1),
+		                 (SELECT id FROM workspaces ORDER BY created_at LIMIT 1)))
 	`, actor, action, table, id, payload)
 }
 
@@ -481,7 +508,11 @@ func (c *SupabaseClient) GetCompanyForChat(ctx context.Context, chatID int64) (*
 // The bound chat id is recorded as the applicant; staff_telegram_id in the
 // audit row is nullable so the acting (non-staff) owner can be logged without
 // inventing a staff identity.
-func (c *SupabaseClient) SelfRegisterCompany(ctx context.Context, name, notes string, ownerChatID int64) (*Company, error) {
+//
+// callerWorkspaceID decides which tenant receives the application. The bot's
+// self-registration flow passes its default workspace; a signed-in admin's flow
+// passes their own.
+func (c *SupabaseClient) SelfRegisterCompany(ctx context.Context, callerWorkspaceID, name, notes string, ownerChatID int64) (*Company, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("company name is required")
@@ -529,10 +560,10 @@ func (c *SupabaseClient) SelfRegisterCompany(ctx context.Context, name, notes st
 
 	// Bind the owner at insert time; status stays pending until an admin acts.
 	newComp := c.pool.QueryRow(ctx, `
-		INSERT INTO companies (name, telegram_chat_id, notes, status)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO companies (name, telegram_chat_id, notes, status, workspace_id)
+		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
-	`, name, ownerChatID, strings.TrimSpace(notes), CompanyPending)
+	`, name, ownerChatID, strings.TrimSpace(notes), CompanyPending, callerWorkspaceID)
 
 	var created Company
 	if err := newComp.Scan(&created.ID, &created.Name, &created.TelegramChatID,
@@ -545,10 +576,11 @@ func (c *SupabaseClient) SelfRegisterCompany(ctx context.Context, name, notes st
 }
 
 // CountPendingCompanies powers the admin dashboard's pending badge.
-func (c *SupabaseClient) CountPendingCompanies(ctx context.Context) (int, error) {
+func (c *SupabaseClient) CountPendingCompanies(ctx context.Context, workspaceID string) (int, error) {
 	var n int
 	err := c.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM companies WHERE status = $1 AND deleted_at IS NULL
-	`, CompanyPending).Scan(&n)
+		SELECT COUNT(*) FROM companies
+		 WHERE status = $1 AND deleted_at IS NULL AND workspace_id = $2
+	`, CompanyPending, workspaceID).Scan(&n)
 	return n, err
 }

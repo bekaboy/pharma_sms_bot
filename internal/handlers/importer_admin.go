@@ -16,14 +16,14 @@ func (h *AdminHandler) handleImporterCommand(c tb.Context) error {
 	ctx := context.Background()
 	args := args(c)
 	if len(args) > 0 {
-		comp, err := h.supabase.ResolveCompany(ctx, args[0])
+		comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), args[0])
 		if err != nil {
 			return c.Send("No importer with that id.")
 		}
 		return h.showOrgProfile(c, comp)
 	}
 
-	importers, err := h.supabase.ListImporters(ctx, 50)
+	importers, err := h.supabase.ListImporters(ctx, h.workspaceID(c), 50)
 	if err != nil {
 		return c.Send("Could not load importers.")
 	}

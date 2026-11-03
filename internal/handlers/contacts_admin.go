@@ -32,10 +32,11 @@ const (
 var contactPhonePattern = regexp.MustCompile(`\+?\d[\d\s().-]{6,}\d`)
 
 func (h *AdminHandler) renderContactsMenu(c tb.Context, ctx context.Context) error {
-	if h.bulkCSV == nil {
+	client, err := h.csvForWorkspace(ctx, h.workspaceID(c))
+	if err != nil {
 		return c.Send("👥 *Customer contacts*\n\nContacts service is not configured.")
 	}
-	summary, err := h.bulkCSV.Summary(ctx)
+	summary, err := client.Summary(ctx)
 	if err != nil {
 		return c.Send("❌ Could not load customer contacts: " + contactsErrorText(err))
 	}
@@ -55,10 +56,10 @@ func (h *AdminHandler) renderContactsMenu(c tb.Context, ctx context.Context) err
 }
 
 func (h *AdminHandler) handleContactsCallback(c tb.Context, data string) error {
-	if h.bulkCSV == nil {
+	ctx := context.Background()
+	if _, err := h.csvForWorkspace(ctx, h.workspaceID(c)); err != nil {
 		return c.Respond(&tb.CallbackResponse{Text: "Contacts service is not configured", ShowAlert: true})
 	}
-	ctx := context.Background()
 	respond := func() error { return c.Respond(&tb.CallbackResponse{}) }
 
 	switch {
@@ -122,7 +123,11 @@ func (h *AdminHandler) handleContactsCallback(c tb.Context, data string) error {
 }
 
 func (h *AdminHandler) renderContactsSummary(c tb.Context, ctx context.Context, offset int) error {
-	summary, err := h.bulkCSV.Summary(ctx)
+	client, err := h.csvForWorkspace(ctx, h.workspaceID(c))
+	if err != nil {
+		return c.Send("❌ Could not load CSV files: " + contactsErrorText(err))
+	}
+	summary, err := client.Summary(ctx)
 	if err != nil {
 		return c.Send("❌ Could not load CSV files: " + contactsErrorText(err))
 	}
@@ -162,7 +167,11 @@ func (h *AdminHandler) renderContactsSummary(c tb.Context, ctx context.Context, 
 }
 
 func (h *AdminHandler) renderContactsFile(c tb.Context, ctx context.Context, fileID string, offset int) error {
-	summary, err := h.bulkCSV.Summary(ctx)
+	client, err := h.csvForWorkspace(ctx, h.workspaceID(c))
+	if err != nil {
+		return c.Send("❌ Could not load CSV files: " + contactsErrorText(err))
+	}
+	summary, err := client.Summary(ctx)
 	if err != nil {
 		return c.Send("❌ Could not load CSV files: " + contactsErrorText(err))
 	}
@@ -205,7 +214,11 @@ func (h *AdminHandler) renderContactsFile(c tb.Context, ctx context.Context, fil
 }
 
 func (h *AdminHandler) sendContactsExport(c tb.Context, ctx context.Context, fileID string) error {
-	data, filename, err := h.bulkCSV.Export(ctx, fileID)
+	client, err := h.csvForWorkspace(ctx, h.workspaceID(c))
+	if err != nil {
+		return c.Send("❌ Could not download that CSV file: " + contactsErrorText(err))
+	}
+	data, filename, err := client.Export(ctx, fileID)
 	if err != nil {
 		return c.Send("❌ Could not download that CSV file: " + contactsErrorText(err))
 	}
@@ -220,14 +233,18 @@ func (h *AdminHandler) sendContactsExport(c tb.Context, ctx context.Context, fil
 }
 
 func (h *AdminHandler) sendContactsZIP(c tb.Context, ctx context.Context) error {
-	summary, err := h.bulkCSV.Summary(ctx)
+	client, err := h.csvForWorkspace(ctx, h.workspaceID(c))
+	if err != nil {
+		return c.Send("❌ Could not load customer contacts: " + contactsErrorText(err))
+	}
+	summary, err := client.Summary(ctx)
 	if err != nil {
 		return c.Send("❌ Could not load customer contacts: " + contactsErrorText(err))
 	}
 	if summary.Total == 0 {
 		return c.Send("There are no CSV files yet.", dashboardButton())
 	}
-	data, err := h.buildContactsZIP(ctx, summary)
+	data, err := h.buildContactsZIP(ctx, h.workspaceID(c), summary)
 	if err != nil {
 		if errors.Is(err, errContactsZipTooLarge) {
 			return c.Send("The combined contacts archive is too large to send. Open CSV files summary and download files individually.", dashboardButton())
@@ -251,7 +268,7 @@ func (h *AdminHandler) awaitingContactsCheck(ctx context.Context, userID int64) 
 }
 
 func (h *AdminHandler) HandleContactsCheckText(c tb.Context, text string) error {
-	if h.bulkCSV == nil {
+	if _, err := h.csvForWorkspace(context.Background(), h.workspaceID(c)); err != nil {
 		return c.Send("Contacts service is not configured.")
 	}
 	numbers := parseContactText(text)
@@ -265,7 +282,7 @@ func (h *AdminHandler) HandleContactsCheckText(c tb.Context, text string) error 
 }
 
 func (h *AdminHandler) HandleContactsCheckDocument(c tb.Context) error {
-	if h.bulkCSV == nil {
+	if _, err := h.csvForWorkspace(context.Background(), h.workspaceID(c)); err != nil {
 		return c.Send("Contacts service is not configured.")
 	}
 	doc := c.Message().Document
@@ -303,7 +320,11 @@ func (h *AdminHandler) HandleContactsCheckDocument(c tb.Context) error {
 
 func (h *AdminHandler) runContactsCheck(c tb.Context, numbers []string) error {
 	ctx := context.Background()
-	check, err := h.bulkCSV.CheckContacts(ctx, numbers)
+	client, err := h.csvForWorkspace(ctx, h.workspaceID(c))
+	if err != nil {
+		return c.Send("❌ Could not check contacts: " + contactsErrorText(err))
+	}
+	check, err := client.CheckContacts(ctx, numbers)
 	if err != nil {
 		return c.Send("❌ Could not check contacts: " + contactsErrorText(err))
 	}
@@ -388,7 +409,7 @@ func (h *AdminHandler) appendMissingContacts(c tb.Context, ctx context.Context) 
 	}
 	present, _ := strconv.Atoi(state.Data[contactsCheckPresentKey])
 
-	files, err := h.allCSVFiles(ctx)
+	files, err := h.allCSVFiles(ctx, h.workspaceID(c))
 	if err != nil {
 		return c.Send("❌ Could not load CSV files: " + contactsErrorText(err))
 	}
@@ -428,7 +449,7 @@ func (h *AdminHandler) appendMissingContacts(c tb.Context, ctx context.Context) 
 			if addErr != nil {
 				var apiErr *services.BulkCSVAPIError
 				if errors.As(addErr, &apiErr) && apiErr.StatusCode == 409 && !reloaded {
-					files, addErr = h.allCSVFiles(ctx)
+					files, addErr = h.allCSVFiles(ctx, h.workspaceID(c))
 					if addErr != nil {
 						failures = append(failures, "reload: "+contactsErrorText(addErr))
 						remaining = nil
@@ -538,11 +559,15 @@ func (h *AdminHandler) appendMissingContacts(c tb.Context, ctx context.Context) 
 	return c.Send(b.String(), m)
 }
 
-func (h *AdminHandler) allCSVFiles(ctx context.Context) ([]services.BulkCSVFile, error) {
+func (h *AdminHandler) allCSVFiles(ctx context.Context, workspaceID string) ([]services.BulkCSVFile, error) {
+	client, err := h.csvForWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
 	all := make([]services.BulkCSVFile, 0)
 	offset := 0
 	for {
-		list, err := h.bulkCSV.List(ctx, 100, offset)
+		list, err := client.List(ctx, 100, offset)
 		if err != nil {
 			return nil, err
 		}
@@ -602,7 +627,11 @@ func contactsCSV(sender, content string, numbers []string) ([]byte, error) {
 
 var errContactsZipTooLarge = errors.New("contacts archive is too large")
 
-func (h *AdminHandler) buildContactsZIP(ctx context.Context, summary *services.BulkCSVSummary) ([]byte, error) {
+func (h *AdminHandler) buildContactsZIP(ctx context.Context, workspaceID string, summary *services.BulkCSVSummary) ([]byte, error) {
+	client, err := h.csvForWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
+	}
 	buffer := new(bytes.Buffer)
 	archive := zip.NewWriter(buffer)
 	used := make(map[string]int)
@@ -613,7 +642,7 @@ func (h *AdminHandler) buildContactsZIP(ctx context.Context, summary *services.B
 	}
 
 	for _, file := range summary.Files {
-		data, filename, err := h.bulkCSV.Export(ctx, file.ID)
+		data, filename, err := client.Export(ctx, file.ID)
 		if err != nil {
 			return nil, err
 		}

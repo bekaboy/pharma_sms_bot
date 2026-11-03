@@ -44,11 +44,15 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 	ctx := context.Background()
 	h.clearLicenceUploadState(ctx, c.Sender().ID)
 
-	counts, err := h.supabase.CountCompaniesByStatus(ctx)
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	counts, err := h.supabase.CountCompaniesByStatus(ctx, ws)
 	if err != nil {
 		return c.Send("Could not load the dashboard. Try again shortly.")
 	}
-	staff, _ := h.supabase.ListStaff(ctx)
+	staff, _ := h.supabase.ListStaff(ctx, ws)
 
 	var lines []string
 	lines = append(lines, "🛠 *Admin*", "")
@@ -56,7 +60,7 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 		counts[services.CompanyActive], counts[services.CompanyPending], counts[services.CompanySuspended]))
 	lines = append(lines, fmt.Sprintf("Admins: %d", len(staff)))
 	if missing, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		MissingLicense: true, IncludeSuspended: true, Limit: 1,
+		WorkspaceID: ws, MissingLicense: true, IncludeSuspended: true, Limit: 1,
 	}); err == nil {
 		lines = append(lines, fmt.Sprintf("Licences missing: %d", missing.Total))
 	}
@@ -64,7 +68,7 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 	// The pending queue is the one thing that needs a decision and is otherwise
 	// invisible, because nothing else in the system is blocked while it waits.
 	pending, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		Status: services.CompanyPending, Limit: 50,
+		WorkspaceID: ws, Status: services.CompanyPending, Limit: 50,
 	})
 	if err == nil && !pending.Empty() {
 		lines = append(lines, "", fmt.Sprintf("⏳ *%d waiting for approval*", pending.Total))
@@ -73,7 +77,7 @@ func (h *AdminHandler) renderDashboard(c tb.Context) error {
 	// A half-finished session is invisible otherwise, and the operator is left
 	// guessing whether their last answer was saved. The database check covers
 	// the case where Redis lost the cursor but the organisation still exists.
-	resuming := h.inOnboarding(c) || h.hasIncompleteProfile(ctx)
+	resuming := h.inOnboarding(c) || h.hasIncompleteProfile(ctx, ws)
 	if resuming {
 		lines = append(lines, "", "⏳ *You have an unfinished setup.*")
 	}
@@ -107,8 +111,9 @@ func (h *AdminHandler) inOnboarding(c tb.Context) bool {
 
 // hasIncompleteProfile reports whether any organisation was created but never
 // finished, even when the Redis cursor is gone. It backs Continue setup.
-func (h *AdminHandler) hasIncompleteProfile(ctx context.Context) bool {
+func (h *AdminHandler) hasIncompleteProfile(ctx context.Context, ws string) bool {
 	page, err := h.supabase.FindCompanies(ctx, services.CompanyQuery{
+		WorkspaceID:       ws,
 		ProfileIncomplete: true,
 		IncludeSuspended:  true,
 		Limit:             1,

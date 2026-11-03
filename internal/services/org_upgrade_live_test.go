@@ -204,7 +204,7 @@ func TestEquipmentProductRoundTrips(t *testing.T) {
 		t.Errorf("packaging did not round-trip: %+v", created)
 	}
 
-	loaded, err := c.ProductByShortID(ctx, ShortID(created.ID))
+	loaded, err := c.ProductByShortID(ctx, liveWorkspaceID(t, c), ShortID(created.ID))
 	if err != nil {
 		t.Fatalf("load product: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestEquipmentProductRoundTrips(t *testing.T) {
 		t.Fatalf("update product: %v", err)
 	}
 
-	updated, err := c.ProductByShortID(ctx, ShortID(created.ID))
+	updated, err := c.ProductByShortID(ctx, liveWorkspaceID(t, c), ShortID(created.ID))
 	if err != nil {
 		t.Fatalf("reload product: %v", err)
 	}

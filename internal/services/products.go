@@ -120,15 +120,18 @@ func (c *SupabaseClient) SubmitMedicines(ctx context.Context, companyID string) 
 }
 
 // ListSubmissions returns products awaiting review, newest first.
-func (c *SupabaseClient) ListSubmissions(ctx context.Context, companyID string, limit int) ([]MedicineListItem, error) {
+func (c *SupabaseClient) ListSubmissions(ctx context.Context, workspaceID, companyID string, limit int) ([]MedicineListItem, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, nil
+	}
 
-	args := []any{PromotionSubmitted}
-	where := `m.promotion_status = $1`
+	args := []any{workspaceID, PromotionSubmitted}
+	where := `co.workspace_id = $1 AND m.promotion_status = $2`
 	if companyID != "" {
-		where += ` AND m.company_id = $2`
+		where += ` AND m.company_id = $3`
 		args = append(args, companyID)
 	}
 
@@ -208,10 +211,15 @@ func (c *SupabaseClient) ReviewMedicine(ctx context.Context, medicineID string, 
 }
 
 // CountSubmissions powers the admin dashboard.
-func (c *SupabaseClient) CountSubmissions(ctx context.Context) (int, error) {
+func (c *SupabaseClient) CountSubmissions(ctx context.Context, workspaceID string) (int, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return 0, nil
+	}
 	var n int
 	err := c.pool.QueryRow(ctx, `
-		SELECT COUNT(*) FROM medicines WHERE promotion_status = $1
-	`, PromotionSubmitted).Scan(&n)
+		SELECT COUNT(*) FROM medicines m
+		 JOIN companies co ON co.id = m.company_id
+		WHERE co.workspace_id = $1 AND m.promotion_status = $2
+	`, workspaceID, PromotionSubmitted).Scan(&n)
 	return n, errors.Join(err)
 }

@@ -111,7 +111,12 @@ func (c *SupabaseClient) ConsumeOrgInvite(ctx context.Context, token string, cha
 	}
 
 	c.audit(ctx, chatID, "consume_org_invite", "companies", companyID, nil)
-	return c.GetCompanyByID(ctx, companyID)
+	// Get the workspace from the company to make the lookup tenant-safe.
+	var ws string
+	if err := c.pool.QueryRow(ctx, `SELECT workspace_id FROM companies WHERE id = $1`, companyID).Scan(&ws); err != nil {
+		return nil, err
+	}
+	return c.GetCompanyByID(ctx, ws, companyID)
 }
 
 // OrgInviteLink builds the t.me deep link for a token. It is empty when the bot
@@ -137,24 +142,33 @@ func hashInvite(token string) string {
 // FindImporterForChat resolves the importer organisation bound to a Telegram
 // chat. A company that is not an importer returns nil, so the caller can fall
 // through to the wholesaler and owner paths.
+//
+// The workspace is read from the company row rather than supplied by the
+// caller: importers and owners are not staff, so their Telegram id does not
+// resolve to a workspace on its own, and the chat binding is the identity they
+// actually hold. Only the person who controls the chat can be bound to it, so
+// this cannot be used to read another tenant's organisation.
 func (c *SupabaseClient) FindImporterForChat(ctx context.Context, chatID int64) (*CompanyProfile, error) {
 	if chatID == 0 {
 		return nil, nil
 	}
-	var id string
+	var (
+		id string
+		ws string
+	)
 	err := c.pool.QueryRow(ctx, `
-		SELECT id::text
+		SELECT id::text, workspace_id
 		  FROM companies
 		 WHERE telegram_chat_id = $1 AND deleted_at IS NULL
 		 LIMIT 1
-	`, chatID).Scan(&id)
+	`, chatID).Scan(&id, &ws)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	profile, err := c.LoadCompanyProfile(ctx, id)
+	profile, err := c.LoadCompanyProfile(ctx, ws, id)
 	if err != nil {
 		return nil, err
 	}

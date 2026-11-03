@@ -30,9 +30,13 @@ func (h *AdminHandler) handleLeadCallback(c tb.Context, data string) error {
 	}
 
 	ctx := context.Background()
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return c.Respond(&tb.CallbackResponse{Text: "No workspace", ShowAlert: true})
+	}
 
 	// The contact is identified by phone number, which the button carries.
-	company, err := h.supabase.FindCompanyForContact(ctx, phone)
+	company, err := h.supabase.FindCompanyForContact(ctx, ws, phone)
 	if err != nil {
 		return c.Respond(&tb.CallbackResponse{Text: "Lookup failed", ShowAlert: true})
 	}
@@ -94,14 +98,14 @@ func (h *AdminHandler) handleLeadCallback(c tb.Context, data string) error {
 	if buyer != nil && buyer.Name != "" {
 		who = fmt.Sprintf("%s (%s)", buyer.Name, phone)
 	}
-	go h.reportLead(company.Name, who, label, phone)
+	go h.reportLead(ws, company.Name, who, label, phone)
 
 	return c.Respond(&tb.CallbackResponse{Text: label, ShowAlert: false})
 }
 
 // reportLead notifies the operator that a contact acted on a direct message.
-func (h *AdminHandler) reportLead(companyName, who, label, phone string) {
-	chatID := h.reporterChatID()
+func (h *AdminHandler) reportLead(workspaceID, companyName, who, label, phone string) {
+	chatID := h.reporterChatID(workspaceID)
 	if chatID == 0 || h.bot == nil {
 		return
 	}
@@ -130,7 +134,10 @@ func (h *AdminHandler) handleSelfLink(c tb.Context) error {
 		return c.Send("Send the link you were given to connect Telegram to your record.")
 	}
 
-	company, err := h.supabase.FindCompanyForContact(ctx, phone)
+	// The company lookup needs a workspace. Since we don't have an admin here,
+	// we look up the contact across all workspaces - the phone number uniquely
+	// identifies the buyer, and the company row carries its workspace_id.
+	company, err := h.supabase.FindCompanyForContactAnyWorkspace(ctx, phone)
 	if err != nil {
 		return c.Send("Something went wrong. Please try again.")
 	}

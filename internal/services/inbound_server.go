@@ -29,6 +29,7 @@ type InboundServer struct {
 
 // InboundNotification is an operator-facing summary of a reply.
 type InboundNotification struct {
+	WorkspaceID string
 	CompanyID   string
 	CompanyName string
 	Phone       string
@@ -124,7 +125,12 @@ func (s *InboundServer) handleSMS(w http.ResponseWriter, r *http.Request) {
 
 // ProcessInbound records and routes a verified reply.
 func (s *InboundServer) ProcessInbound(ctx context.Context, payload *MessagePhoneReceivedPayload) error {
-	company, err := s.companyForContact(ctx, payload)
+	workspaceID, err := s.workspaceForUser(ctx, payload.UserID)
+	if err != nil {
+		return err
+	}
+
+	company, err := s.companyForContact(ctx, workspaceID, payload)
 	if err != nil {
 		return err
 	}
@@ -198,6 +204,7 @@ func (s *InboundServer) ProcessInbound(ctx context.Context, payload *MessagePhon
 			name = buyer.Name
 		}
 		s.notify(InboundNotification{
+			WorkspaceID: company.WorkspaceID,
 			CompanyID:   company.ID,
 			CompanyName: company.Name,
 			Phone:       payload.Contact,
@@ -216,9 +223,28 @@ func (s *InboundServer) ProcessInbound(ctx context.Context, payload *MessagePhon
 // The mapping is through the buyers table, which is the join between a contact
 // and the organisation that markets to them. A number can legitimately appear
 // under more than one organisation, in which case the most recently imported
-// one wins -- that is the one the operator is working with.
-func (s *InboundServer) companyForContact(ctx context.Context, payload *MessagePhoneReceivedPayload) (*Company, error) {
-	return s.supabase.FindCompanyForContact(ctx, payload.Contact)
+// one wins -- that is the one the operator is working with. The workspace
+// predicate keeps an identical phone number on the other admin's list out of
+// the result entirely.
+func (s *InboundServer) companyForContact(ctx context.Context, workspaceID string, payload *MessagePhoneReceivedPayload) (*Company, error) {
+	return s.supabase.FindCompanyForContact(ctx, workspaceID, payload.Contact)
+}
+
+// workspaceForUser maps the webhook's user_id to a workspace.
+//
+// A missing or unknown user falls back to the default workspace, which is how
+// the pre-workspace account (system-user-id) keeps working during the cutover.
+func (s *InboundServer) workspaceForUser(ctx context.Context, userID string) (string, error) {
+	if strings.TrimSpace(userID) != "" {
+		w, err := s.supabase.GetWorkspaceByHTTPSMSUserID(ctx, userID)
+		if err == nil && w != nil {
+			return w.ID, nil
+		}
+		if err != nil && !errors.Is(err, ErrNoWorkspace) {
+			return "", err
+		}
+	}
+	return s.supabase.DefaultWorkspaceID(ctx)
 }
 
 // InboundListenAddr is the address the inbound webhook binds to.

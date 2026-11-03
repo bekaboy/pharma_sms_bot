@@ -126,7 +126,7 @@ func (h *AdminHandler) handleOrgEntityCallback(c tb.Context, parts []string, ctx
 		action = parts[2]
 	}
 
-	comp, err := h.supabase.ResolveCompany(ctx, shortID)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), shortID)
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
 	}
@@ -235,7 +235,7 @@ func (h *AdminHandler) handleOrgEditCallback(c tb.Context, parts []string, ctx c
 		action = parts[2]
 	}
 
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
 	}
@@ -264,7 +264,7 @@ func (h *AdminHandler) handleOrgDeleteCallback(c tb.Context, parts []string, ctx
 		action = parts[2]
 	}
 
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
 	}

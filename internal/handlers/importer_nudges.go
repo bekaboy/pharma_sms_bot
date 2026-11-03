@@ -22,8 +22,8 @@ func importerNudgeMarkup() *tb.ReplyMarkup {
 // sendImporterNudge asks one importer whether its catalogue is still current.
 // It is shared by the admin button and the monthly sweep so the wording cannot
 // diverge. manual controls whether a recent nudge is ignored.
-func (h *AdminHandler) sendImporterNudge(ctx context.Context, companyID string, actor int64, manual bool) error {
-	profile, err := h.supabase.LoadCompanyProfile(ctx, companyID)
+func (h *AdminHandler) sendImporterNudge(ctx context.Context, workspaceID, companyID string, actor int64, manual bool) error {
+	profile, err := h.supabase.LoadCompanyProfile(ctx, workspaceID, companyID)
 	if err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func (h *AdminHandler) sendImporterNudge(ctx context.Context, companyID string, 
 		return fmt.Errorf("that importer has not linked Telegram yet")
 	}
 	if !manual {
-		if last, err := h.supabase.LastNudgeAt(ctx, companyID); err != nil {
+		if last, err := h.supabase.LastNudgeAt(ctx, workspaceID, companyID); err != nil {
 			return err
 		} else if last != nil && time.Since(*last) < h.cfg.ImporterNudgeInterval() {
 			return nil
@@ -49,7 +49,7 @@ func (h *AdminHandler) sendImporterNudge(ctx context.Context, companyID string, 
 	if err != nil {
 		return err
 	}
-	h.supabase.RecordImporterNudge(ctx, companyID, actor)
+	h.supabase.RecordImporterNudge(ctx, workspaceID, companyID, actor)
 	log.Printf("importer nudge: sent to %s (%s)", services.ShortID(companyID), profile.Name)
 	return nil
 }
@@ -89,14 +89,21 @@ func (h *AdminHandler) StartNudgeScheduler(ctx context.Context) {
 }
 
 func (h *AdminHandler) runNudgeSweep(ctx context.Context, interval time.Duration) {
-	stale, err := h.supabase.StaleImporters(ctx, interval, 50)
+	spaces, err := h.supabase.ListWorkspaces(ctx)
 	if err != nil {
-		log.Printf("importer nudges: could not list stale importers: %v", err)
+		log.Printf("importer nudges: could not list workspaces: %v", err)
 		return
 	}
-	for _, imp := range stale {
-		if err := h.sendImporterNudge(ctx, imp.ID, 0, false); err != nil {
-			log.Printf("importer nudges: %s: %v", services.ShortID(imp.ID), err)
+	for _, w := range spaces {
+		stale, err := h.supabase.StaleImporters(ctx, w.ID, interval, 50)
+		if err != nil {
+			log.Printf("importer nudges %s: could not list stale importers: %v", w.Name, err)
+			continue
+		}
+		for _, imp := range stale {
+			if err := h.sendImporterNudge(ctx, w.ID, imp.ID, 0, false); err != nil {
+				log.Printf("importer nudges %s: %s: %v", w.Name, services.ShortID(imp.ID), err)
+			}
 		}
 	}
 }

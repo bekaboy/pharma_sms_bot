@@ -122,7 +122,7 @@ func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
 
 func (h *AdminHandler) renderOrgReport(c tb.Context, short string) error {
 	ctx := context.Background()
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if err != nil {
 		return c.Send("No organisation with that id.", errorButtons(dashReport), tb.ModeMarkdown)
 	}
@@ -136,7 +136,7 @@ func (h *AdminHandler) renderOrgReport(c tb.Context, short string) error {
 
 func (h *AdminHandler) sendOrgReportCSV(c tb.Context, short string) error {
 	ctx := context.Background()
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if err != nil {
 		return c.Send("No organisation with that id.")
 	}
@@ -159,7 +159,7 @@ func (h *AdminHandler) sendOrgReportCSV(c tb.Context, short string) error {
 
 func (h *AdminHandler) sendOrgProductCSV(c tb.Context, short string) error {
 	ctx := context.Background()
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if err != nil {
 		return c.Send("No organisation with that id.")
 	}
@@ -312,7 +312,11 @@ func (h *AdminHandler) handleDashboardLeads(c tb.Context) error {
 }
 
 func (h *AdminHandler) handleLeads(c tb.Context) error {
-	leads, err := h.supabase.RecentLeads(context.Background(), 20)
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	leads, err := h.supabase.RecentLeads(context.Background(), ws, 20)
 	if err != nil {
 		return c.Send("Could not load leads.")
 	}
@@ -363,48 +367,58 @@ func (h *AdminHandler) SendDigest(ctx context.Context, force bool) error {
 	if !h.cfg.AdminDigestEnabled && !force {
 		return nil
 	}
-	if !force {
-		due, err := h.supabase.DigestDue(ctx, time.Now())
-		if err != nil || !due {
-			return err
-		}
-	}
-	since := time.Now().Add(-24 * time.Hour)
-	if last, err := h.supabase.LastDigestAt(ctx); err == nil && last != nil && !force {
-		since = *last
-	}
-	d, err := h.supabase.BuildDigest(ctx, since)
+
+	spaces, err := h.supabase.ListWorkspaces(ctx)
 	if err != nil {
 		return err
 	}
 
-	var b strings.Builder
-	b.WriteString("☀️ *Daily summary*\n\n")
-	fmt.Fprintf(&b, "⏳ Pending approvals: *%d*\n", d.PendingApprovals)
-	fmt.Fprintf(&b, "🏭 Importers needing an update: *%d*\n", d.StaleImporterCount)
-	if len(d.StaleImporters) > 0 {
-		fmt.Fprintf(&b, "   %s\n", escapeMD(strings.Join(d.StaleImporters, ", ")))
-	}
-	fmt.Fprintf(&b, "👥 Wholesalers not on Telegram: *%d*\n", d.UnlinkedWholesalers)
-	fmt.Fprintf(&b, "🔔 New leads: *%d*\n", d.NewLeads)
-	fmt.Fprintf(&b, "🚫 Opt-outs: *%d*\n", d.OptOuts)
-
-	markup := &tb.ReplyMarkup{}
-	inlineRow(markup,
-		tb.Btn{Text: "👥 Leads", Data: "dash:leads"},
-		tb.Btn{Text: "📊 Reports", Data: "dash:report"},
-	)
-
-	for _, chatID := range h.cfg.AdminChatIDs() {
-		if _, err := h.bot.Send(tb.ChatID(chatID), b.String(), markup, tb.ModeMarkdown); err != nil {
-			return err
+	for _, w := range spaces {
+		if !force {
+			due, err := h.supabase.DigestDue(ctx, w.ID, time.Now())
+			if err != nil || !due {
+				continue
+			}
 		}
+		since := time.Now().Add(-24 * time.Hour)
+		if last, err := h.supabase.LastDigestAt(ctx, w.ID); err == nil && last != nil && !force {
+			since = *last
+		}
+		d, err := h.supabase.BuildDigest(ctx, w.ID, since)
+		if err != nil {
+			log.Printf("digest %s: build failed: %v", w.Name, err)
+			continue
+		}
+
+		var b strings.Builder
+		b.WriteString("☀️ *Daily summary*\n\n")
+		fmt.Fprintf(&b, "⏳ Pending approvals: *%d*\n", d.PendingApprovals)
+		fmt.Fprintf(&b, "🏭 Importers needing an update: *%d*\n", d.StaleImporterCount)
+		if len(d.StaleImporters) > 0 {
+			fmt.Fprintf(&b, "   %s\n", escapeMD(strings.Join(d.StaleImporters, ", ")))
+		}
+		fmt.Fprintf(&b, "👥 Wholesalers not on Telegram: *%d*\n", d.UnlinkedWholesalers)
+		fmt.Fprintf(&b, "🔔 New leads: *%d*\n", d.NewLeads)
+		fmt.Fprintf(&b, "🚫 Opt-outs: *%d*\n", d.OptOuts)
+
+		markup := &tb.ReplyMarkup{}
+		inlineRow(markup,
+			tb.Btn{Text: "👥 Leads", Data: "dash:leads"},
+			tb.Btn{Text: "📊 Reports", Data: "dash:report"},
+		)
+
+		admins, _ := h.supabase.WorkspaceAdmins(ctx, w.ID)
+		for _, chatID := range admins {
+			if _, err := h.bot.Send(tb.ChatID(chatID), b.String(), markup, tb.ModeMarkdown); err != nil {
+				log.Printf("digest %s: send to %d failed: %v", w.Name, chatID, err)
+			}
+		}
+		if err := h.supabase.RecordDigest(ctx, w.ID, d); err != nil {
+			log.Printf("digest %s: record failed: %v", w.Name, err)
+		}
+		log.Printf("digest %s: sent (pending=%d stale=%d unlinked=%d leads=%d optouts=%d)",
+			w.Name, d.PendingApprovals, d.StaleImporterCount, d.UnlinkedWholesalers, d.NewLeads, d.OptOuts)
 	}
-	if err := h.supabase.RecordDigest(ctx, d); err != nil {
-		return err
-	}
-	log.Printf("digest: sent (pending=%d stale=%d unlinked=%d leads=%d optouts=%d)",
-		d.PendingApprovals, d.StaleImporterCount, d.UnlinkedWholesalers, d.NewLeads, d.OptOuts)
 	return nil
 }
 

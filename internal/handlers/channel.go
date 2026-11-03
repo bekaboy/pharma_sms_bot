@@ -31,9 +31,9 @@ func (h *AdminHandler) handleChannelCommand(c tb.Context) error {
 // senderCompany resolves the organisation that owns channel posts:
 // SENDER_ORG_ID when set, otherwise the non-wholesaler with the largest contact
 // audience.
-func (h *AdminHandler) senderCompany(ctx context.Context) (string, error) {
+func (h *AdminHandler) senderCompany(ctx context.Context, workspaceID string) (string, error) {
 	if id := strings.TrimSpace(h.cfg.SenderOrgID); id != "" {
-		profile, err := h.supabase.LoadCompanyProfile(ctx, id)
+		profile, err := h.supabase.LoadCompanyProfile(ctx, workspaceID, id)
 		if err != nil {
 			return "", fmt.Errorf("SENDER_ORG_ID %s: %w", id, err)
 		}
@@ -42,7 +42,7 @@ func (h *AdminHandler) senderCompany(ctx context.Context) (string, error) {
 		}
 		return id, nil
 	}
-	return h.supabase.SenderCompanyID(ctx)
+	return h.supabase.SenderCompanyID(ctx, workspaceID)
 }
 
 func (h *AdminHandler) channelTargets(ctx context.Context, companyID string) ([]services.ChannelTarget, error) {
@@ -85,7 +85,7 @@ func channelTargetLine(t services.ChannelTarget) string {
 // operate on the registry. A chat becomes a target when an admin adds the bot.
 func (h *AdminHandler) renderChannelManager(c tb.Context) error {
 	ctx := context.Background()
-	companyID, err := h.senderCompany(ctx)
+	companyID, err := h.senderCompany(ctx, h.workspaceID(c))
 	if err != nil {
 		return c.Send("❌ No sending organisation found. Create an organisation first, or set SENDER_ORG_ID.")
 	}
@@ -151,7 +151,7 @@ func (h *AdminHandler) startChannelComposer(c tb.Context) error {
 		return c.Send("📣 Channel posting is off.")
 	}
 	ctx := context.Background()
-	companyID, err := h.senderCompany(ctx)
+	companyID, err := h.senderCompany(ctx, h.workspaceID(c))
 	if err != nil {
 		return c.Send("❌ No sending organisation found.")
 	}
@@ -193,7 +193,7 @@ func (h *AdminHandler) renderChannelTargets(c tb.Context) error {
 	}
 	companyID := state.Data["channel_company"]
 	if companyID == "" {
-		if companyID, err = h.senderCompany(ctx); err != nil {
+		if companyID, err = h.senderCompany(ctx, h.workspaceID(c)); err != nil {
 			return c.Send("❌ No sending organisation found.")
 		}
 		state.Data["channel_company"] = companyID
@@ -289,7 +289,7 @@ func (h *AdminHandler) selectAllChannelTargets(c tb.Context, all bool) error {
 	}
 	companyID := state.Data["channel_company"]
 	if companyID == "" {
-		if companyID, err = h.senderCompany(ctx); err != nil {
+		if companyID, err = h.senderCompany(ctx, h.workspaceID(c)); err != nil {
 			return c.Send("❌ No sending organisation found.")
 		}
 	}
@@ -319,12 +319,12 @@ func (h *AdminHandler) renderChannelImporters(c tb.Context) error {
 	if err != nil || state == nil || state.State != fsm.StateChannelPost {
 		return c.Send("The channel composer expired. Start again with /channel.")
 	}
-	targets, err := h.selectedChannelTargets(ctx, state)
+	targets, err := h.selectedChannelTargets(ctx, h.workspaceID(c), state)
 	if err != nil || len(targets) == 0 {
 		return c.Send("Pick at least one destination first.")
 	}
 
-	promoters, err := h.supabase.ListPromoters(ctx)
+	promoters, err := h.supabase.ListPromoters(ctx, h.workspaceID(c))
 	if err != nil {
 		return c.Send("Could not load importers. Please try again.")
 	}
@@ -352,7 +352,7 @@ func (h *AdminHandler) renderChannelImporters(c tb.Context) error {
 func (h *AdminHandler) renderChannelProducts(c tb.Context, importerID string) error {
 	ctx := context.Background()
 
-	offers, err := h.supabase.ListApprovedOffers(ctx, importerID, 20)
+	offers, err := h.supabase.ListApprovedOffers(ctx, h.workspaceID(c), importerID, 20)
 	if err != nil || len(offers) == 0 {
 		return c.Send("That importer has no approved products right now.")
 	}
@@ -426,8 +426,8 @@ func (h *AdminHandler) toggleChannelProduct(c tb.Context, medicineID string) err
 	return h.renderChannelProducts(c, state.Data["channel_importer"])
 }
 
-func (h *AdminHandler) channelChosenOffers(ctx context.Context, importerID string, selected map[string]bool) ([]services.Offer, error) {
-	offers, err := h.supabase.ListApprovedOffers(ctx, importerID, 20)
+func (h *AdminHandler) channelChosenOffers(ctx context.Context, workspaceID, importerID string, selected map[string]bool) ([]services.Offer, error) {
+	offers, err := h.supabase.ListApprovedOffers(ctx, workspaceID, importerID, 20)
 	if err != nil {
 		return nil, err
 	}
@@ -446,11 +446,11 @@ func (h *AdminHandler) channelChosenOffers(ctx context.Context, importerID strin
 	return chosen, nil
 }
 
-func (h *AdminHandler) selectedChannelTargets(ctx context.Context, state *services.FSMState) ([]services.ChannelTarget, error) {
+func (h *AdminHandler) selectedChannelTargets(ctx context.Context, workspaceID string, state *services.FSMState) ([]services.ChannelTarget, error) {
 	companyID := state.Data["channel_company"]
 	if companyID == "" {
 		var err error
-		if companyID, err = h.senderCompany(ctx); err != nil {
+		if companyID, err = h.senderCompany(ctx, workspaceID); err != nil {
 			return nil, err
 		}
 	}
@@ -485,9 +485,9 @@ func (h *AdminHandler) selectedChannelTargets(ctx context.Context, state *servic
 	return out, nil
 }
 
-func (h *AdminHandler) buildChannelCard(ctx context.Context, importerID string, offers []services.Offer) (services.ChannelCard, error) {
+func (h *AdminHandler) buildChannelCard(ctx context.Context, workspaceID, importerID string, offers []services.Offer) (services.ChannelCard, error) {
 	body := renderChannelBody(offers)
-	profile, err := h.supabase.LoadCompanyProfile(ctx, importerID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, workspaceID, importerID)
 	if err != nil {
 		profile = nil
 	}
@@ -531,15 +531,15 @@ func (h *AdminHandler) previewChannelPost(c tb.Context) error {
 		return c.Send("Pick at least one product first.")
 	}
 
-	chosen, err := h.channelChosenOffers(ctx, importerID, selected)
+	chosen, err := h.channelChosenOffers(ctx, h.workspaceID(c), importerID, selected)
 	if err != nil {
 		return c.Send("Could not load the products: " + err.Error())
 	}
-	targets, err := h.selectedChannelTargets(ctx, state)
+	targets, err := h.selectedChannelTargets(ctx, h.workspaceID(c), state)
 	if err != nil || len(targets) == 0 {
 		return c.Send("Pick at least one destination first.")
 	}
-	card, err := h.buildChannelCard(ctx, importerID, chosen)
+	card, err := h.buildChannelCard(ctx, h.workspaceID(c), importerID, chosen)
 	if err != nil {
 		return c.Send("Could not build the preview: " + err.Error())
 	}
@@ -579,15 +579,15 @@ func (h *AdminHandler) postChannelPost(c tb.Context) error {
 	if importerID == "" || len(selected) == 0 {
 		return c.Send("There is nothing to post. Start again with /channel.")
 	}
-	chosen, err := h.channelChosenOffers(ctx, importerID, selected)
+	chosen, err := h.channelChosenOffers(ctx, h.workspaceID(c), importerID, selected)
 	if err != nil {
 		return c.Send("❌ " + err.Error() + ". Nothing was sent.")
 	}
-	targets, err := h.selectedChannelTargets(ctx, state)
+	targets, err := h.selectedChannelTargets(ctx, h.workspaceID(c), state)
 	if err != nil || len(targets) == 0 {
 		return c.Send("Pick at least one destination first.")
 	}
-	card, err := h.buildChannelCard(ctx, importerID, chosen)
+	card, err := h.buildChannelCard(ctx, h.workspaceID(c), importerID, chosen)
 	if err != nil {
 		return c.Send("Could not build the post: " + err.Error())
 	}
@@ -641,7 +641,7 @@ func (h *AdminHandler) postChannelPost(c tb.Context) error {
 
 func (h *AdminHandler) renderChannelHistory(c tb.Context, offset int) error {
 	ctx := context.Background()
-	companyID, err := h.senderCompany(ctx)
+	companyID, err := h.senderCompany(ctx, h.workspaceID(c))
 	if err != nil {
 		return c.Send("❌ No sending organisation found.")
 	}
@@ -712,7 +712,7 @@ func (h *AdminHandler) toggleChannelTarget(c tb.Context, rawChatID string) error
 	if err != nil || chatID == 0 {
 		return c.Respond(&tb.CallbackResponse{Text: "Unknown chat"})
 	}
-	companyID, err := h.senderCompany(ctx)
+	companyID, err := h.senderCompany(ctx, h.workspaceID(c))
 	if err != nil {
 		return c.Send("❌ No sending organisation found.")
 	}
@@ -921,7 +921,7 @@ func (h *AdminHandler) handleMyChatMember(c tb.Context) error {
 		log.Printf("ignored chat %d (%s): added by non-admin %d", chat.ID, chat.Type, senderID)
 		return nil
 	}
-	companyID, err := h.senderCompany(ctx)
+	companyID, err := h.senderCompany(ctx, h.workspaceID(c))
 	if err != nil {
 		log.Printf("could not update chat %d: %v", chat.ID, err)
 		return nil

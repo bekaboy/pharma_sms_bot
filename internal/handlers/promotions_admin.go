@@ -16,7 +16,7 @@ import (
 // product. The importer is the one who decides what may be advertised, so the
 // admin never flips a row to approved on their behalf here.
 func (h *AdminHandler) requestAllPromotions(c tb.Context, comp *services.Company) error {
-	profile, err := h.supabase.LoadCompanyProfile(context.Background(), comp.ID)
+	profile, err := h.supabase.LoadCompanyProfile(context.Background(), h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -32,7 +32,7 @@ func (h *AdminHandler) requestAllPromotions(c tb.Context, comp *services.Company
 
 // requestProductPromotion asks about one product from its edit screen.
 func (h *AdminHandler) requestProductPromotion(c tb.Context, product *services.MedicineListItem) error {
-	profile, err := h.supabase.LoadCompanyProfile(context.Background(), product.CompanyID)
+	profile, err := h.supabase.LoadCompanyProfile(context.Background(), h.workspaceID(c), product.CompanyID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -51,7 +51,8 @@ func (h *AdminHandler) finishPromotionRequest(c tb.Context, profile *services.Co
 	if len(targets) == 0 {
 		return c.Send("Nothing to request: no draft or rejected products in " + label + ".")
 	}
-	channel, err := h.notifyImporterRequest(profile, targets)
+	ctx := context.Background()
+	channel, err := h.notifyImporterRequest(ctx, profile, targets)
 	if err != nil {
 		return c.Send(fmt.Sprintf("✅ Marked %d product(s) for review, but the importer could not be notified: %v",
 			len(targets), err))
@@ -74,7 +75,7 @@ func targetNames(targets []services.PromotionTarget) string {
 
 // notifyImporterRequest DMs a linked importer, or sends the invite by SMS when
 // the organisation has not connected Telegram yet.
-func (h *AdminHandler) notifyImporterRequest(profile *services.CompanyProfile, targets []services.PromotionTarget) (string, error) {
+func (h *AdminHandler) notifyImporterRequest(ctx context.Context, profile *services.CompanyProfile, targets []services.PromotionTarget) (string, error) {
 	body := fmt.Sprintf("📨 *%s* asks you to review %d product(s) for promotion:\n%s\n\n"+
 		"Approve what may be advertised; decline anything that should not.",
 		escapeMD(profile.Name), len(targets), escapeMD(targetNames(targets)))
@@ -95,10 +96,14 @@ func (h *AdminHandler) notifyImporterRequest(profile *services.CompanyProfile, t
 	if phone == "" {
 		return "", fmt.Errorf("no Telegram link and no phone number")
 	}
-	if h.httpsms == nil {
-		return "", fmt.Errorf("SMS is not configured")
+
+	// Use the workspace's own sender and API key.
+	httpsms, err := h.httpsmsForWorkspace(ctx, profile.WorkspaceID)
+	if err != nil {
+		return "", err
 	}
-	token, _, err := h.supabase.NewOrgInvite(context.Background(), profile.ID, 0)
+
+	token, _, err := h.supabase.NewOrgInvite(ctx, profile.ID, 0)
 	if err != nil {
 		return "", fmt.Errorf("create invite: %w", err)
 	}
@@ -109,7 +114,7 @@ func (h *AdminHandler) notifyImporterRequest(profile *services.CompanyProfile, t
 	sms := fmt.Sprintf("%s asked you to review %d product(s) for promotion. Open %s to approve or decline.",
 		profile.Name, len(targets), link)
 	requestID := fmt.Sprintf("promo-request-%s-%d", services.ShortID(profile.ID), time.Now().Unix())
-	if _, err := h.httpsms.SendSMS(context.Background(), phone, sms, requestID); err != nil {
+	if _, err := httpsms.SendSMS(ctx, phone, sms, requestID); err != nil {
 		return "", err
 	}
 	return "SMS", nil

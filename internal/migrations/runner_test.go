@@ -35,6 +35,7 @@ func TestEmbeddedSetIsCompleteAndOrdered(t *testing.T) {
 		"023_equipment_name_trgm.sql",
 		"024_telegram_chat_registry.sql",
 		"025_product_raw_text.sql",
+		"026_workspaces.sql",
 	}
 
 	entries, err := fs.Glob(files, "*.sql")

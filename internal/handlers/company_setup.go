@@ -73,7 +73,7 @@ func (h *AdminHandler) handleOrgSetupCommand(c tb.Context) error {
 	}
 
 	ctx := context.Background()
-	comp, err := h.resolveCompanyForInput(ctx, a[0])
+	comp, err := h.resolveCompanyForInput(c, ctx, a[0])
 	if err != nil {
 		return c.Send(fmt.Sprintf("❌ %s", err.Error()))
 	}
@@ -93,7 +93,11 @@ func (h *AdminHandler) startNewOrgWizard(c tb.Context) error {
 	// Abandoning a half-finished organisation to start another would leave the
 	// first one pending forever with no way back, so it is refused explicitly
 	// rather than silently replaced.
-	if h.inOnboarding(c) || h.hasIncompleteProfile(ctx) {
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	if h.inOnboarding(c) || h.hasIncompleteProfile(ctx, ws) {
 		return c.Send("⏳ You already have an unfinished setup.\n\n"+
 			"Press *Continue setup* on the dashboard to carry on.",
 			tb.ModeMarkdown)
@@ -167,7 +171,7 @@ func (h *AdminHandler) resumeOnboarding(c tb.Context, ctx context.Context) error
 			productCancelMarkup(short), tb.ModeMarkdown)
 
 	case fsm.StateProductRawEdit:
-		product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+		product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 		if err != nil {
 			return h.resumeIncompleteProfile(c, ctx)
 		}
@@ -181,7 +185,7 @@ func (h *AdminHandler) resumeOnboarding(c tb.Context, ctx context.Context) error
 		return h.promptProductImage(c, state.Data["product_name"])
 
 	case fsm.StateOrgLicenceUpload:
-		comp, err := h.supabase.GetCompanyByID(ctx, state.Data["company_id"])
+		comp, err := h.supabase.GetCompanyByID(ctx, h.workspaceID(c), state.Data["company_id"])
 		if err != nil {
 			return h.resumeIncompleteProfile(c, ctx)
 		}
@@ -239,7 +243,7 @@ func (h *AdminHandler) handleOrgSetupCommandWithID(c tb.Context, companyID strin
 func (h *AdminHandler) startCompanySetup(c tb.Context, companyID string) error {
 	ctx := context.Background()
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, companyID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), companyID)
 	if err != nil {
 		return c.Send("❌ Could not load the organisation: " + err.Error())
 	}
@@ -456,7 +460,7 @@ func (h *AdminHandler) handleOrgSetupSkipCallback(c tb.Context, data string) err
 func (h *AdminHandler) finishCompanySetup(c tb.Context, ctx context.Context, userID int64, companyID, orgShort, note string) error {
 	h.fsm.ClearState(ctx, userID)
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, companyID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), companyID)
 	if err != nil {
 		return c.Send("✅ Setup finished, but the summary could not be loaded: " + err.Error())
 	}

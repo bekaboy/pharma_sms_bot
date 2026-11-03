@@ -16,11 +16,13 @@ func (h *AdminHandler) showOrgProductCatalogue(c tb.Context, comp *services.Comp
 	if offset < 0 {
 		offset = 0
 	}
+	ws := h.workspaceID(c)
 
 	page, err := h.supabase.FindProducts(ctx, services.ProductQuery{
-		CompanyID: comp.ID,
-		Offset:    offset,
-		Limit:     cataloguePageSize,
+		WorkspaceID: ws,
+		CompanyID:   comp.ID,
+		Offset:      offset,
+		Limit:       cataloguePageSize,
 	})
 	if err != nil {
 		return c.Send("Could not load that catalogue.")

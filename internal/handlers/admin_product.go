@@ -100,14 +100,15 @@ func decodeProductList(data string) (productListSpec, bool) {
 }
 
 // buildProductQuery turns a decoded spec into a query.
-func (h *AdminHandler) buildProductQuery(ctx context.Context, spec productListSpec) services.ProductQuery {
+func (h *AdminHandler) buildProductQuery(ctx context.Context, workspaceID string, spec productListSpec) services.ProductQuery {
 	q := services.ProductQuery{
-		Offset: spec.offset,
-		Limit:  callbackPageSize,
+		WorkspaceID: workspaceID,
+		Offset:      spec.offset,
+		Limit:       callbackPageSize,
 	}
 	spec.filter.apply(&q)
 	if spec.orgShort != "" {
-		if comp, err := h.supabase.ResolveCompany(ctx, spec.orgShort); err == nil {
+		if comp, err := h.supabase.ResolveCompanyInWorkspace(ctx, workspaceID, spec.orgShort); err == nil {
 			q.CompanyID = comp.ID
 		}
 	}
@@ -124,7 +125,7 @@ func (h *AdminHandler) handleProductsCommand(c tb.Context) error {
 
 	if len(a) > 0 {
 		// A word that resolves to an organisation scopes the list to it.
-		if comp, err := h.supabase.ResolveCompany(ctx, a[0]); err == nil {
+		if comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), a[0]); err == nil {
 			orgShort = services.ShortID(comp.ID)
 			pageWords = a[1:]
 		} else {
@@ -141,14 +142,15 @@ func (h *AdminHandler) handleProductsCommand(c tb.Context) error {
 
 func (h *AdminHandler) renderProductList(c tb.Context, spec productListSpec) error {
 	ctx := context.Background()
-	page, err := h.supabase.FindProducts(ctx, h.buildProductQuery(ctx, spec))
+	ws := h.workspaceID(c)
+	page, err := h.supabase.FindProducts(ctx, h.buildProductQuery(ctx, ws, spec))
 	if err != nil {
 		return c.Send("Could not load the catalogue.")
 	}
 
 	orgLabel := "all organisations"
 	if spec.orgShort != "" {
-		if comp, err := h.supabase.ResolveCompany(ctx, spec.orgShort); err == nil {
+		if comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), spec.orgShort); err == nil {
 			orgLabel = escapeMD(comp.Name)
 		}
 	}
@@ -244,8 +246,9 @@ func (h *AdminHandler) searchProductsPage(c tb.Context, search string, offset in
 
 func (h *AdminHandler) renderProductSearch(c tb.Context, search string, offset int, paged bool) error {
 	ctx := context.Background()
+	ws := h.workspaceID(c)
 
-	page, err := h.supabase.SearchProducts(ctx, search, offset, callbackPageSize)
+	page, err := h.supabase.SearchProducts(ctx, ws, search, offset, callbackPageSize)
 	if err != nil {
 		return Screen{Text: "❌ Search failed.", Markup: errorButtons(dashProductSearch)}.Send(c)
 	}
@@ -369,8 +372,10 @@ func productSearchMarkup(page services.Page[services.ProductSearchResult], paged
 func (h *AdminHandler) handleProductMissingImages(c tb.Context) error {
 	ctx := context.Background()
 	paging := services.ParsePaging(args(c))
+	ws := h.workspaceID(c)
 
 	page, err := h.supabase.FindProducts(ctx, services.ProductQuery{
+		WorkspaceID:      ws,
 		MissingImageOnly: true,
 		Offset:           paging.Offset,
 		Limit:            paging.Limit,
@@ -413,7 +418,7 @@ func (h *AdminHandler) handleProductAdd(c tb.Context) error {
 	}
 
 	ctx := context.Background()
-	comp, err := h.supabase.ResolveCompany(ctx, a[0])
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), a[0])
 	if err != nil {
 		// Fall back to a name search, since typing a 12-character id for a
 		// quick entry is friction the operator does not need.
@@ -459,7 +464,7 @@ func (h *AdminHandler) handleProductCommand(c tb.Context) error {
 	}
 
 	ctx := context.Background()
-	product, err := h.supabase.ProductByShortID(ctx, a[0])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), a[0])
 	if err != nil {
 		if errors.Is(err, services.ErrNotFound) {
 			return c.Send(fmt.Sprintf("No product matches %q.", a[0]))
@@ -506,7 +511,7 @@ func (h *AdminHandler) productSetField(c tb.Context, product *services.MedicineL
 	}
 
 	// Re-read so the card reflects the change rather than the stale row.
-	updated, err := h.supabase.ProductByShortID(ctx, services.ShortID(product.ID))
+	updated, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), services.ShortID(product.ID))
 	if err != nil {
 		return h.showProductDetail(c, product)
 	}

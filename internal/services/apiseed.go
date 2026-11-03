@@ -66,16 +66,33 @@ func (c *SupabaseClient) CountRegisteredPhones(ctx context.Context) (int, error)
 // WarnIfCannotSend surfaces the two conditions that make every send fail, so
 // they are visible in the boot log instead of only surfacing as a 401 later.
 func (c *SupabaseClient) WarnIfCannotSend(ctx context.Context) {
-	phones, err := c.CountRegisteredPhones(ctx)
+	spaces, err := c.ListWorkspaces(ctx)
 	if err != nil {
-		log.Printf("could not check registered phones: %v", err)
+		log.Printf("could not check workspaces: %v", err)
 		return
 	}
-	if phones == 0 {
-		log.Println("WARNING: no phone/SIM is registered with httpSMS; all sends will fail until one is added")
-		return
+
+	// Readiness is per workspace: one paired handset does not make another
+	// tenant's sends work, and a warning that only counted phones in total
+	// would hide exactly that gap.
+	ready := 0
+	for _, w := range spaces {
+		ok, err := c.PhoneRegistered(ctx, w.HTTPSMSUserID, w.SenderNumber)
+		if err != nil {
+			log.Printf("could not check the phone for workspace %q: %v", w.Name, err)
+			continue
+		}
+		if !ok {
+			log.Printf("WARNING: workspace %q has no phone registered for %s under httpSMS user %s; its sends will fail until the handset is paired",
+				w.Name, w.SenderNumber, w.HTTPSMSUserID)
+			continue
+		}
+		ready++
+		log.Printf("httpSMS ready for workspace %q: %s registered", w.Name, w.SenderNumber)
 	}
-	log.Printf("httpSMS ready: %d phone(s) registered", phones)
+	if ready == 0 {
+		log.Println("WARNING: no workspace has a paired phone; all sends will fail until one is added")
+	}
 }
 
 // isNoRows reports whether err is pgx's empty-result sentinel.

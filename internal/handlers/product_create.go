@@ -133,7 +133,7 @@ func (h *AdminHandler) startProductCreate(c tb.Context, orgRef string) error {
 func (h *AdminHandler) startProductCreateFor(c tb.Context, orgRef, promotionStatus string) error {
 	ctx := context.Background()
 	h.clearLicenceUploadState(ctx, c.Sender().ID)
-	comp, err := h.resolveCompanyForInput(ctx, orgRef)
+	comp, err := h.resolveCompanyForInput(c, ctx, orgRef)
 	if err != nil {
 		return c.Send(fmt.Sprintf("❌ %s", err.Error()))
 	}
@@ -223,7 +223,7 @@ func (h *AdminHandler) handleProductCancelCallback(c tb.Context, data string) er
 	if short == "" {
 		return h.renderDashboard(c)
 	}
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if err != nil {
 		return h.renderDashboard(c)
 	}
@@ -302,7 +302,7 @@ func (h *AdminHandler) cancelProductCreate(c tb.Context, ctx context.Context, us
 	if orgShort == "" {
 		return c.Send("Cancelled. No product was created.")
 	}
-	comp, err := h.supabase.ResolveCompany(ctx, orgShort)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), orgShort)
 	if err != nil {
 		return c.Send("Cancelled. No product was created.")
 	}
@@ -476,7 +476,7 @@ func (h *AdminHandler) finishProductImage(c tb.Context, ctx context.Context, use
 	orgShort := state.Data["org_short"]
 	h.fsm.ClearState(ctx, userID)
 
-	product, err := h.supabase.ProductByShortID(ctx, productShort)
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), productShort)
 	if err != nil {
 		return c.Send("✅ Product saved. Open Products to finish editing it.",
 			nextStepHint("📦 Products", "orgp:"+orgShort), tb.ModeMarkdown)
@@ -976,8 +976,12 @@ func parseStrictNumber(s string) (float64, bool) {
 	return f, true
 }
 
-func (h *AdminHandler) resolveCompanyForInput(ctx context.Context, ref string) (*services.Company, error) {
-	comp, err := h.supabase.ResolveCompany(ctx, ref)
+func (h *AdminHandler) resolveCompanyForInput(c tb.Context, ctx context.Context, ref string) (*services.Company, error) {
+	ws := h.workspaceID(c)
+	if ws == "" {
+		return nil, fmt.Errorf("no workspace")
+	}
+	comp, err := h.supabase.ResolveCompanyInWorkspace(ctx, ws, ref)
 	if err == nil {
 		return comp, nil
 	}
@@ -986,7 +990,7 @@ func (h *AdminHandler) resolveCompanyForInput(ctx context.Context, ref string) (
 	}
 
 	found, searchErr := h.supabase.FindCompanies(ctx, services.CompanyQuery{
-		Search: ref, Offset: 0, Limit: 1,
+		WorkspaceID: ws, Search: ref, Offset: 0, Limit: 1,
 	})
 	if searchErr != nil || found.Empty() {
 		return nil, fmt.Errorf("no organisation matches %q. Use `/orgs` to see them.", ref)
@@ -1149,7 +1153,7 @@ func (h *AdminHandler) handleProductTypeCallback(c tb.Context, data string) erro
 		if err := c.Respond(&tb.CallbackResponse{Text: "Type updated"}); err != nil {
 			return err
 		}
-		product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+		product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 		if err != nil {
 			return c.Send("✅ Type updated.")
 		}

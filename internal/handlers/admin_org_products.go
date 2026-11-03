@@ -25,7 +25,7 @@ func (h *AdminHandler) showOrgProductsMenu(c tb.Context, comp *services.Company)
 	h.clearLicenceUploadState(ctx, c.Sender().ID)
 	_ = h.fsm.SetActiveOrg(ctx, c.Sender().ID, services.ShortID(comp.ID))
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Send("Could not load that organisation.")
 	}
@@ -104,9 +104,10 @@ func (h *AdminHandler) showOrgProductsList(c tb.Context, comp *services.Company,
 	}
 
 	page, err := h.supabase.FindProducts(ctx, services.ProductQuery{
-		CompanyID: comp.ID,
-		Offset:    offset,
-		Limit:     services.DefaultPageSize,
+		WorkspaceID: h.workspaceID(c),
+		CompanyID:   comp.ID,
+		Offset:      offset,
+		Limit:       services.DefaultPageSize,
 	})
 	if err != nil {
 		return c.Send("Could not load that catalogue.")
@@ -255,7 +256,7 @@ func (h *AdminHandler) showProductEditMenu(c tb.Context, product *services.Medic
 		})
 	}
 	if product.PromotionStatus == services.PromotionDraft || product.PromotionStatus == services.PromotionRejected {
-		if profile, err := h.supabase.LoadCompanyProfile(ctx, product.CompanyID); err == nil &&
+		if profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), product.CompanyID); err == nil &&
 			profile.OrgType == services.OrgTypeImport {
 			inlineRow(markup, tb.Btn{Text: "📨 Request approval", Data: "prde:" + short + ":request"})
 		}
@@ -304,7 +305,7 @@ func (h *AdminHandler) promptProductEditField(c tb.Context, ctx context.Context,
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("That edit expired. Open the product again.")
 	}
-	product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 	if err != nil {
 		h.fsm.ClearState(ctx, userID)
 		return c.Send("Could not load that product.")
@@ -362,7 +363,7 @@ func (h *AdminHandler) handleProductEditFieldStep(c tb.Context, ctx context.Cont
 	}
 
 	var before *services.MedicineListItem
-	if b, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"]); err == nil {
+	if b, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"]); err == nil {
 		before = b
 	}
 
@@ -378,7 +379,7 @@ func (h *AdminHandler) handleProductEditFieldStep(c tb.Context, ctx context.Cont
 	if err := c.Send("✅ " + field.label + " updated."); err != nil {
 		return err
 	}
-	product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), state.Data["product_short"])
 	if err != nil {
 		return nil
 	}
@@ -458,7 +459,7 @@ func validateProductEditValue(key, value string) (string, error) {
 // applyProductEdit writes one field, together with a recomposed name when the
 // change affects how the product is displayed.
 func (h *AdminHandler) applyProductEdit(ctx context.Context, userID int64, state *services.FSMState, key, value string) error {
-	product, err := h.supabase.ProductByShortID(ctx, state.Data["product_short"])
+	product, err := h.supabase.ProductByShortID(ctx, h.authz.WorkspaceID(ctx, userID), state.Data["product_short"])
 	if err != nil {
 		return err
 	}
@@ -535,7 +536,7 @@ func (h *AdminHandler) deleteProduct(c tb.Context, product *services.MedicineLis
 	if err := c.Send(fmt.Sprintf("🗑 *%s* deleted.", escapeMD(product.Name)), tb.ModeMarkdown); err != nil {
 		return err
 	}
-	comp, err := h.supabase.GetCompanyByID(ctx, product.CompanyID)
+	comp, err := h.supabase.GetCompanyByID(ctx, h.workspaceID(c), product.CompanyID)
 	if err != nil {
 		return c.Send("Open the organisation to see the rest of the catalogue.")
 	}
@@ -551,7 +552,7 @@ func (h *AdminHandler) handleOrgProductsCallback(c tb.Context, data string) erro
 		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
 	}
 
-	comp, err := h.supabase.ResolveCompany(ctx, parts[1])
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), parts[1])
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
 	}
@@ -598,7 +599,7 @@ func (h *AdminHandler) handleOrgProductsCallback(c tb.Context, data string) erro
 		if err := c.Respond(&tb.CallbackResponse{}); err != nil {
 			return err
 		}
-		if err := h.sendImporterNudge(ctx, comp.ID, c.Sender().ID, true); err != nil {
+		if err := h.sendImporterNudge(ctx, h.workspaceID(c), comp.ID, c.Sender().ID, true); err != nil {
 			return c.Send("Could not nudge: " + err.Error())
 		}
 		return c.Send(fmt.Sprintf("🔔 Nudge sent to *%s*.", escapeMD(comp.Name)), tb.ModeMarkdown)
@@ -636,7 +637,7 @@ func (h *AdminHandler) handleProductEditCallback(c tb.Context, data string) erro
 		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
 	}
 
-	product, err := h.supabase.ProductByShortID(ctx, parts[1])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), parts[1])
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Product not found", ShowAlert: true})
 	}
@@ -671,7 +672,7 @@ func (h *AdminHandler) handleProductDeleteCallback(c tb.Context, data string) er
 		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
 	}
 
-	product, err := h.supabase.ProductByShortID(ctx, parts[1])
+	product, err := h.supabase.ProductByShortID(ctx, h.workspaceID(c), parts[1])
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Product not found", ShowAlert: true})
 	}

@@ -39,11 +39,11 @@ func TestBootstrapAdminAllowsConfiguredID(t *testing.T) {
 func TestStaffRolesAndRevocation(t *testing.T) {
 	a := New(nil, nil)
 
-	a.staff = map[int64]Role{
-		10: RoleAdmin,
-		20: RoleOperator,
-		30: RoleViewer,
-		40: Role("disabled"),
+	a.staff = map[int64]Membership{
+		10: {WorkspaceID: "ws-1", Role: RoleAdmin},
+		20: {WorkspaceID: "ws-1", Role: RoleOperator},
+		30: {WorkspaceID: "ws-1", Role: RoleViewer},
+		40: {WorkspaceID: "ws-1", Role: Role("disabled")},
 	}
 
 	if got := a.RoleFor(nil, 10); got != RoleAdmin {

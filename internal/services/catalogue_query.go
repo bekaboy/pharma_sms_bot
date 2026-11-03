@@ -19,6 +19,10 @@ import (
 
 // CompanyQuery describes a page of organisations.
 type CompanyQuery struct {
+	// WorkspaceID scopes the query to one admin's tenant. Every admin handler
+	// must set this; an empty value is treated as "no results" rather than
+	// "all workspaces" to fail closed on lookup errors.
+	WorkspaceID string
 	// Search matches against name, address, TIN and invite_code.
 	Search string
 	// Status is one of CompanyPending/Active/Suspended, or "" for all.
@@ -61,10 +65,23 @@ type CompanySummary struct {
 // FindCompanies returns one page of organisations matching the query, with the
 // total count needed to render navigation.
 func (c *SupabaseClient) FindCompanies(ctx context.Context, q CompanyQuery) (Page[CompanySummary], error) {
+	// Argument errors are reported before the tenant check: a caller that
+	// passes contradictory filters has a bug, and silently returning an empty
+	// page would hide it.
+	if q.HasLicense && q.MissingLicense {
+		return Page[CompanySummary]{}, errors.New("has-license and missing-license filters are mutually exclusive")
+	}
+	if strings.TrimSpace(q.WorkspaceID) == "" {
+		return NewPage([]CompanySummary{}, 0, q.Offset, q.Limit), nil
+	}
+
 	offset, limit := NormalizePage(q.Offset, q.Limit)
 
 	where := []string{"c.deleted_at IS NULL"}
 	args := []any{}
+
+	args = append(args, q.WorkspaceID)
+	where = append(where, fmt.Sprintf("c.workspace_id = $%d", len(args)))
 
 	if status := strings.TrimSpace(q.Status); status != "" {
 		args = append(args, status)
@@ -87,9 +104,6 @@ func (c *SupabaseClient) FindCompanies(ctx context.Context, q CompanyQuery) (Pag
 
 	if q.ProfileIncomplete {
 		where = append(where, "NOT COALESCE(c.profile_complete, false)")
-	}
-	if q.HasLicense && q.MissingLicense {
-		return Page[CompanySummary]{}, errors.New("has-license and missing-license filters are mutually exclusive")
 	}
 	if q.MissingLicense {
 		where = append(where, "NOT EXISTS (SELECT 1 FROM media m WHERE m.company_id = c.id AND m.kind IN ('license','certificate'))")
@@ -167,6 +181,32 @@ func (c *SupabaseClient) GetCompanyByShortID(ctx context.Context, shortID string
 	return &comp, nil
 }
 
+// GetCompanyByShortIDInWorkspace resolves a company by short ID inside one workspace.
+func (c *SupabaseClient) GetCompanyByShortIDInWorkspace(ctx context.Context, workspaceID, shortID string) (*Company, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrNotFound
+	}
+	normalized := NormalizeShortID(shortID)
+	if err := ValidateShortID(normalized); err != nil {
+		return nil, err
+	}
+
+	var comp Company
+	err := c.pool.QueryRow(ctx, `
+		SELECT id, name, COALESCE(telegram_chat_id, 0), api_key, invite_code, created_at
+		  FROM companies
+		 WHERE short_id = $1 AND workspace_id = $2 AND deleted_at IS NULL
+	`, normalized, workspaceID).Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey,
+		&comp.InviteCode, &comp.CreatedAt)
+	if errors.Is(err, errNoRowsSentinel) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &comp, nil
+}
+
 // OrgStats is the system-wide summary for the dashboard.
 //
 // It replaces a loop over every organisation that loaded its medicines and
@@ -193,6 +233,28 @@ func (c *SupabaseClient) GetOrgStats(ctx context.Context) (*OrgStats, error) {
 		  (SELECT count(*) FROM media WHERE kind IN ('license','certificate')),
 		  (SELECT count(*) FROM medicines WHERE image_media_id IS NULL)
 	`).Scan(&s.Companies, &s.CompaniesActive, &s.Medicines,
+		&s.Contacts, &s.Licenses, &s.MissingImage)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+// GetOrgStatsInWorkspace computes the dashboard for one workspace.
+func (c *SupabaseClient) GetOrgStatsInWorkspace(ctx context.Context, workspaceID string) (*OrgStats, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return &OrgStats{}, nil
+	}
+	var s OrgStats
+	err := c.pool.QueryRow(ctx, `
+		SELECT
+		  (SELECT count(*) FROM companies WHERE deleted_at IS NULL AND workspace_id = $1),
+		  (SELECT count(*) FROM companies WHERE deleted_at IS NULL AND status = 'active' AND workspace_id = $1),
+		  (SELECT count(*) FROM medicines m JOIN companies c ON c.id = m.company_id WHERE c.workspace_id = $1),
+		  (SELECT count(*) FROM buyers b JOIN companies c ON c.id = b.company_id WHERE c.workspace_id = $1 AND b.opt_in),
+		  (SELECT count(*) FROM media m WHERE m.kind IN ('license','certificate') AND m.company_id IN (SELECT id FROM companies WHERE workspace_id = $1)),
+		  (SELECT count(*) FROM medicines m JOIN companies c ON c.id = m.company_id WHERE c.workspace_id = $1 AND m.image_media_id IS NULL)
+	`, workspaceID).Scan(&s.Companies, &s.CompaniesActive, &s.Medicines,
 		&s.Contacts, &s.Licenses, &s.MissingImage)
 	if err != nil {
 		return nil, err

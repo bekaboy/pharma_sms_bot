@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -41,13 +42,16 @@ type Promoter struct {
 // Approval is the only gate: a draft, submitted or rejected product is never
 // advertised, and a paused importer's catalogue disappears from the buyer view
 // without any status being mutated.
-func (c *SupabaseClient) ListOffers(ctx context.Context, limit int) ([]Offer, error) {
-	return c.ListApprovedOffers(ctx, "", limit)
+func (c *SupabaseClient) ListOffers(ctx context.Context, workspaceID string, limit int) ([]Offer, error) {
+	return c.ListApprovedOffers(ctx, workspaceID, "", limit)
 }
 
 // ListApprovedOffers lists approved products, optionally scoped to one importer.
 // An empty companyID means every importer.
-func (c *SupabaseClient) ListApprovedOffers(ctx context.Context, companyID string, limit int) ([]Offer, error) {
+func (c *SupabaseClient) ListApprovedOffers(ctx context.Context, workspaceID, companyID string, limit int) ([]Offer, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrWorkspaceRequired
+	}
 	if limit <= 0 {
 		limit = 10
 	}
@@ -62,9 +66,10 @@ func (c *SupabaseClient) ListApprovedOffers(ctx context.Context, companyID strin
 		       m.units_per_box, m.boxes_per_carton
 		  FROM medicines m
 		  JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
-		 WHERE co.org_type = 'import'
+		 WHERE co.workspace_id = $1
+		   AND co.org_type = 'import'
 		   AND co.promotions_paused = false
-		   AND m.promotion_status = $1`
+		   AND m.promotion_status = $2`
 
 	var (
 		rows pgx.Rows
@@ -73,12 +78,12 @@ func (c *SupabaseClient) ListApprovedOffers(ctx context.Context, companyID strin
 	if companyID == "" {
 		rows, err = c.pool.Query(ctx, projection+`
 		 ORDER BY m.updated_at DESC
-		 LIMIT $2`, PromotionApproved, limit)
+		 LIMIT $3`, workspaceID, PromotionApproved, limit)
 	} else {
 		rows, err = c.pool.Query(ctx, projection+`
-		   AND co.id = $2
+		   AND co.id = $3
 		 ORDER BY m.updated_at DESC
-		 LIMIT $3`, PromotionApproved, companyID, limit)
+		 LIMIT $4`, workspaceID, PromotionApproved, companyID, limit)
 	}
 	if err != nil {
 		return nil, err
@@ -101,19 +106,23 @@ func (c *SupabaseClient) ListApprovedOffers(ctx context.Context, companyID strin
 // ListPromoters returns importers with at least one approved product, for the
 // channel composer's first step. An importer with nothing approved is omitted
 // because selecting it could only lead to an empty post.
-func (c *SupabaseClient) ListPromoters(ctx context.Context) ([]Promoter, error) {
+func (c *SupabaseClient) ListPromoters(ctx context.Context, workspaceID string) ([]Promoter, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrWorkspaceRequired
+	}
 	rows, err := c.pool.Query(ctx, `
 		SELECT co.id::text, co.name, count(*)::int
 		  FROM companies co
 		  JOIN medicines m ON m.company_id = co.id
 		 WHERE co.deleted_at IS NULL
+		   AND co.workspace_id = $1
 		   AND co.org_type = 'import'
 		   AND co.promotions_paused = false
-		   AND m.promotion_status = $1
+		   AND m.promotion_status = $2
 		 GROUP BY co.id, co.name
 		 ORDER BY co.name
 		 LIMIT 50
-	`, PromotionApproved)
+	`, workspaceID, PromotionApproved)
 	if err != nil {
 		return nil, err
 	}
@@ -133,15 +142,18 @@ func (c *SupabaseClient) ListPromoters(ctx context.Context) ([]Promoter, error) 
 // FirstCompanyID returns the oldest active organisation, used as the channel
 // owner when SENDER_ORG_ID is not configured. A fresh install has exactly one
 // organisation, and it is the operator's own.
-func (c *SupabaseClient) FirstCompanyID(ctx context.Context) (string, error) {
+func (c *SupabaseClient) FirstCompanyID(ctx context.Context, workspaceID string) (string, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return "", ErrWorkspaceRequired
+	}
 	var id string
 	err := c.pool.QueryRow(ctx, `
 		SELECT id::text
 		  FROM companies
-		 WHERE deleted_at IS NULL
+		 WHERE deleted_at IS NULL AND workspace_id = $1
 		 ORDER BY created_at ASC
 		 LIMIT 1
-	`).Scan(&id)
+	`, workspaceID).Scan(&id)
 	if errors.Is(err, errNoRowsSentinel) {
 		return "", ErrNotFound
 	}
@@ -155,18 +167,22 @@ func (c *SupabaseClient) FirstCompanyID(ctx context.Context) (string, error) {
 // non-wholesaler organisation with the most opted-in contacts. The oldest
 // organisation is a poor proxy on a real install, where the first row is often
 // a branch with no audience.
-func (c *SupabaseClient) SenderCompanyID(ctx context.Context) (string, error) {
+func (c *SupabaseClient) SenderCompanyID(ctx context.Context, workspaceID string) (string, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return "", ErrWorkspaceRequired
+	}
 	var id string
 	err := c.pool.QueryRow(ctx, `
 		SELECT c.id::text
 		  FROM companies c
 		  LEFT JOIN buyers b ON b.company_id = c.id AND b.opt_in = true
 		 WHERE c.deleted_at IS NULL
+		   AND c.workspace_id = $1
 		   AND COALESCE(c.org_type, '') IN ('', 'distributor')
 		 GROUP BY c.id, c.created_at
 		 ORDER BY count(b.id) DESC, c.created_at ASC
 		 LIMIT 1
-	`).Scan(&id)
+	`, workspaceID).Scan(&id)
 	if errors.Is(err, errNoRowsSentinel) {
 		return "", ErrNotFound
 	}

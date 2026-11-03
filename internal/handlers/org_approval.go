@@ -120,7 +120,7 @@ func (h *AdminHandler) handleApprovalReviewCallback(c tb.Context, data string) e
 		return c.Respond(&tb.CallbackResponse{Text: "Bad action"})
 	}
 
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Respond(&tb.CallbackResponse{Text: "Organisation not found", ShowAlert: true})
 	}
@@ -128,7 +128,7 @@ func (h *AdminHandler) handleApprovalReviewCallback(c tb.Context, data string) e
 		return c.Respond(&tb.CallbackResponse{Text: "Lookup failed", ShowAlert: true})
 	}
 
-	profile, err := h.supabase.LoadCompanyProfile(ctx, comp.ID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), comp.ID)
 	if err != nil {
 		return c.Respond(&tb.CallbackResponse{Text: "Could not load details", ShowAlert: true})
 	}
@@ -191,7 +191,7 @@ func (h *AdminHandler) handleApprovalCallback(c tb.Context, data string) error {
 		short = strings.TrimPrefix(data, "rej:")
 	}
 
-	comp, err := h.supabase.ResolveCompany(ctx, short)
+	comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), short)
 	if err != nil {
 		return c.Respond(&tb.CallbackResponse{
 			Text: "That organisation is no longer available", ShowAlert: true,

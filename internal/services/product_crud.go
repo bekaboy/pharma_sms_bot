@@ -439,7 +439,13 @@ func (c *SupabaseClient) CreateProduct(ctx context.Context, in NewProduct, byAdm
 	c.audit(ctx, byAdmin, "product.create", "medicines", id, map[string]any{
 		"name": in.Name, "company_id": in.CompanyID,
 	})
-	return c.ProductByShortID(ctx, ShortID(id))
+	// The caller already resolved the workspace to create the row; read it back
+	// through the same tenant filter rather than assuming it.
+	ws, err := c.WorkspaceForCompanyID(ctx, in.CompanyID)
+	if err != nil {
+		return nil, err
+	}
+	return c.ProductByShortID(ctx, ws, ShortID(id))
 }
 
 // DosageFormOptions lists the forms accepted by the catalogue filter chips,

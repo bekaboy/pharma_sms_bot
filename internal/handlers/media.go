@@ -177,7 +177,12 @@ func orgContext(ctx context.Context, c tb.Context, supabase *services.SupabaseCl
 		return nil, false
 	}
 
-	company, err := supabase.ResolveCompany(ctx, orgShort)
+	ws, err := supabase.GetWorkspaceByTelegramID(ctx, c.Sender().ID)
+	if err != nil {
+		_ = c.Send("I could not work out which workspace you belong to. Ask an administrator to re-add you.", picker)
+		return nil, false
+	}
+	company, err := supabase.ResolveCompany(ctx, ws.ID, orgShort)
 	if err != nil {
 		_ = c.Send("I lost track of which organisation you were working on. Pick one below.", picker)
 		return nil, false
@@ -240,7 +245,7 @@ func (h *CompanyHandler) attachProductPhoto(c tb.Context, ctx context.Context, c
 			h.pickerOrDefault())
 	}
 
-	product, err := h.supabase.ProductByShortID(ctx, productShort)
+	product, err := h.supabase.ProductByShortID(ctx, h.admin.workspaceID(c), productShort)
 	if errors.Is(err, services.ErrNotFound) {
 		return c.Send("I can't find that product any more. Open it again and resend the photo.")
 	}

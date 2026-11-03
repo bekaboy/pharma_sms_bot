@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -16,7 +17,10 @@ type StaleImporter struct {
 // StaleImporters lists linked importers whose catalogue is older than the
 // threshold. Unlinked importers are excluded: a nudge has nowhere to go until
 // they accept the invite.
-func (c *SupabaseClient) StaleImporters(ctx context.Context, olderThan time.Duration, limit int) ([]StaleImporter, error) {
+func (c *SupabaseClient) StaleImporters(ctx context.Context, workspaceID string, olderThan time.Duration, limit int) ([]StaleImporter, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, nil
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
@@ -25,12 +29,13 @@ func (c *SupabaseClient) StaleImporters(ctx context.Context, olderThan time.Dura
 		SELECT id::text, name, telegram_chat_id, last_verified_at
 		  FROM companies
 		 WHERE deleted_at IS NULL
+		   AND workspace_id = $1
 		   AND COALESCE(org_type, '') = 'import'
 		   AND telegram_chat_id IS NOT NULL
-		   AND (last_verified_at IS NULL OR last_verified_at < $1)
+		   AND (last_verified_at IS NULL OR last_verified_at < $2)
 		 ORDER BY last_verified_at NULLS FIRST, name
-		 LIMIT $2
-	`, cutoff, limit)
+		 LIMIT $3
+	`, workspaceID, cutoff, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -66,12 +71,15 @@ func (c *SupabaseClient) MarkImporterVerified(ctx context.Context, companyID str
 
 // LastNudgeAt returns when this importer was last asked to confirm. The audit
 // log is used instead of a new column so the history stays in one place.
-func (c *SupabaseClient) LastNudgeAt(ctx context.Context, companyID string) (*time.Time, error) {
+func (c *SupabaseClient) LastNudgeAt(ctx context.Context, workspaceID, companyID string) (*time.Time, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, nil
+	}
 	var at *time.Time
 	if err := c.pool.QueryRow(ctx, `
 		SELECT max(created_at) FROM audit_log
-		 WHERE action = 'importer_nudge' AND target_id = $1
-	`, companyID).Scan(&at); err != nil {
+		 WHERE action = 'importer_nudge' AND target_id = $1 AND workspace_id = $2
+	`, companyID, workspaceID).Scan(&at); err != nil {
 		return nil, err
 	}
 	return at, nil
@@ -79,7 +87,7 @@ func (c *SupabaseClient) LastNudgeAt(ctx context.Context, companyID string) (*ti
 
 // RecordImporterNudge logs that a nudge was sent, so the ticker respects the
 // interval across restarts.
-func (c *SupabaseClient) RecordImporterNudge(ctx context.Context, companyID string, actor int64) {
+func (c *SupabaseClient) RecordImporterNudge(ctx context.Context, workspaceID, companyID string, actor int64) {
 	// The audit helper drops actor 0, and the scheduler has no Telegram actor.
 	// The nudge record is what prevents a restart from re-sending every six
 	// hours, so it must always be written.
@@ -88,9 +96,9 @@ func (c *SupabaseClient) RecordImporterNudge(ctx context.Context, companyID stri
 		staff = actor
 	}
 	_, _ = c.pool.Exec(ctx, `
-		INSERT INTO audit_log (staff_telegram_id, action, target_table, target_id)
-		VALUES ($1, 'importer_nudge', 'companies', $2)
-	`, staff, companyID)
+		INSERT INTO audit_log (staff_telegram_id, action, target_table, target_id, workspace_id)
+		VALUES ($1, 'importer_nudge', 'companies', $2, $3)
+	`, staff, companyID, workspaceID)
 }
 
 // ImporterSummary is one row of the /importer list.
@@ -104,7 +112,10 @@ type ImporterSummary struct {
 
 // ListImporters lists importer organisations with their link and catalogue
 // state, so an operator can see who is bound and who is stale at a glance.
-func (c *SupabaseClient) ListImporters(ctx context.Context, limit int) ([]ImporterSummary, error) {
+func (c *SupabaseClient) ListImporters(ctx context.Context, workspaceID string, limit int) ([]ImporterSummary, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrWorkspaceRequired
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -113,10 +124,11 @@ func (c *SupabaseClient) ListImporters(ctx context.Context, limit int) ([]Import
 		       (SELECT count(*) FROM medicines m WHERE m.company_id = c.id)
 		  FROM companies c
 		 WHERE c.deleted_at IS NULL
+		   AND c.workspace_id = $1
 		   AND COALESCE(c.org_type, '') = 'import'
 		 ORDER BY c.name
-		 LIMIT $1
-	`, limit)
+		 LIMIT $2
+	`, workspaceID, limit)
 	if err != nil {
 		return nil, err
 	}

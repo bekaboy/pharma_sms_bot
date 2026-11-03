@@ -96,7 +96,11 @@ func (h *BuyerHandler) renderOffers(c tb.Context) error {
 		return nil
 	}
 
-	offers, err := h.supabase.ListOffers(context.Background(), 10)
+	ws, err := h.supabase.WorkspaceForCompanyID(context.Background(), buyer.CompanyID)
+	if err != nil {
+		return c.Send("Could not load offers right now. Please try again later.")
+	}
+	offers, err := h.supabase.ListOffers(context.Background(), ws, 10)
 	if err != nil {
 		return c.Send("Could not load offers right now. Please try again later.")
 	}

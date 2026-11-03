@@ -19,12 +19,15 @@ import (
 // It is attached to the admin chat rather than to an organisation's chat,
 // because the bot is admin-driven: the operator is the one who needs to know
 // that a contact responded, and which product they asked about.
+//
+// The notification now carries its workspace, so the reporter is looked up in
+// the correct tenant.
 func (h *AdminHandler) InboundNotifier() func(services.InboundNotification) {
 	return func(n services.InboundNotification) {
 		if h.bot == nil {
 			return
 		}
-		chatID := h.reporterChatID()
+		chatID := h.reporterChatID(n.WorkspaceID)
 		if chatID == 0 {
 			// Nowhere to report to. The reply is still recorded on the contact's
 			// timeline, so nothing is lost.
@@ -79,10 +82,10 @@ func (h *AdminHandler) InboundNotifier() func(services.InboundNotification) {
 // It is the chat the operator last used for an administrative command, so a
 // notification lands where they are working rather than in a private chat that
 // may not be the one they are watching.
-func (h *AdminHandler) reporterChatID() int64 {
+func (h *AdminHandler) reporterChatID(workspaceID string) int64 {
 	ctx := context.Background()
 
-	staff, err := h.supabase.ListStaff(ctx)
+	staff, err := h.supabase.ListStaff(ctx, workspaceID)
 	if err == nil {
 		for _, s := range staff {
 			// The most recently created active admin is the operator on duty.

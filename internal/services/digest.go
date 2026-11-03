@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -20,7 +21,10 @@ type Digest struct {
 }
 
 // BuildDigest counts everything that needs attention since the given time.
-func (c *SupabaseClient) BuildDigest(ctx context.Context, since time.Time) (*Digest, error) {
+func (c *SupabaseClient) BuildDigest(ctx context.Context, workspaceID string, since time.Time) (*Digest, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return &Digest{Since: since}, nil
+	}
 	if since.IsZero() {
 		since = time.Now().Add(-24 * time.Hour)
 	}
@@ -34,9 +38,10 @@ func (c *SupabaseClient) BuildDigest(ctx context.Context, since time.Time) (*Dig
 		SELECT count(*)
 		  FROM companies
 		 WHERE deleted_at IS NULL
+		   AND workspace_id = $1
 		   AND COALESCE(org_type, '') = 'import'
-		   AND (last_verified_at IS NULL OR last_verified_at < $1)
-	`, time.Now().Add(-stale)).Scan(&d.StaleImporterCount); err != nil {
+		   AND (last_verified_at IS NULL OR last_verified_at < $2)
+	`, workspaceID, time.Now().Add(-stale)).Scan(&d.StaleImporterCount); err != nil {
 		return nil, err
 	}
 
@@ -44,11 +49,12 @@ func (c *SupabaseClient) BuildDigest(ctx context.Context, since time.Time) (*Dig
 		SELECT name
 		  FROM companies
 		 WHERE deleted_at IS NULL
+		   AND workspace_id = $1
 		   AND COALESCE(org_type, '') = 'import'
-		   AND (last_verified_at IS NULL OR last_verified_at < $1)
+		   AND (last_verified_at IS NULL OR last_verified_at < $2)
 		 ORDER BY last_verified_at NULLS FIRST, name
 		 LIMIT 5
-	`, time.Now().Add(-stale))
+	`, workspaceID, time.Now().Add(-stale))
 	if err != nil {
 		return nil, err
 	}
@@ -65,32 +71,39 @@ func (c *SupabaseClient) BuildDigest(ctx context.Context, since time.Time) (*Dig
 		return nil, err
 	}
 
-	if err := c.pool.QueryRow(ctx,
-		`SELECT count(*) FROM medicines WHERE promotion_status = $1`,
-		PromotionSubmitted).Scan(&d.PendingApprovals); err != nil {
+	if err := c.pool.QueryRow(ctx, `
+		SELECT count(*) FROM medicines m
+		 JOIN companies co ON co.id = m.company_id
+		WHERE co.workspace_id = $1 AND m.promotion_status = $2
+	`, workspaceID, PromotionSubmitted).Scan(&d.PendingApprovals); err != nil {
 		return nil, err
 	}
 
 	if err := c.pool.QueryRow(ctx, `
-		SELECT count(*) FROM buyers
-		 WHERE opt_in = true AND telegram_chat_id IS NULL
-	`).Scan(&d.UnlinkedWholesalers); err != nil {
+		SELECT count(*) FROM buyers b
+		 JOIN companies co ON co.id = b.company_id
+		WHERE co.workspace_id = $1 AND b.opt_in = true AND b.telegram_chat_id IS NULL
+	`, workspaceID).Scan(&d.UnlinkedWholesalers); err != nil {
 		return nil, err
 	}
 
 	if err := c.pool.QueryRow(ctx, `
-		SELECT count(*) FROM customer_events
-		 WHERE created_at >= $1
-		   AND event_type IN ($2, $3, $4, $5)
-	`, since, EventQuoteRequested, EventCallbackRequested, EventInterest,
+		SELECT count(*) FROM customer_events ce
+		 JOIN buyers b ON b.id = ce.buyer_id
+		 JOIN companies co ON co.id = b.company_id
+		WHERE co.workspace_id = $1 AND ce.created_at >= $2
+		   AND ce.event_type IN ($3, $4, $5, $6)
+	`, workspaceID, since, EventQuoteRequested, EventCallbackRequested, EventInterest,
 		EventReplyReceived).Scan(&d.NewLeads); err != nil {
 		return nil, err
 	}
 
 	if err := c.pool.QueryRow(ctx, `
-		SELECT count(*) FROM customer_events
-		 WHERE created_at >= $1 AND event_type = $2
-	`, since, EventConsentWithdrawn).Scan(&d.OptOuts); err != nil {
+		SELECT count(*) FROM customer_events ce
+		 JOIN buyers b ON b.id = ce.buyer_id
+		 JOIN companies co ON co.id = b.company_id
+		WHERE co.workspace_id = $1 AND ce.created_at >= $2 AND ce.event_type = $3
+	`, workspaceID, since, EventConsentWithdrawn).Scan(&d.OptOuts); err != nil {
 		return nil, err
 	}
 
@@ -98,18 +111,18 @@ func (c *SupabaseClient) BuildDigest(ctx context.Context, since time.Time) (*Dig
 }
 
 // LastDigestAt returns the previous digest time, if one was ever recorded.
-func (c *SupabaseClient) LastDigestAt(ctx context.Context) (*time.Time, error) {
+func (c *SupabaseClient) LastDigestAt(ctx context.Context, workspaceID string) (*time.Time, error) {
 	var at *time.Time
 	if err := c.pool.QueryRow(ctx,
-		`SELECT max(created_at) FROM audit_log WHERE action = 'admin_digest'`).Scan(&at); err != nil {
+		`SELECT max(created_at) FROM audit_log WHERE action = 'admin_digest' AND workspace_id = $1`, workspaceID).Scan(&at); err != nil {
 		return nil, err
 	}
 	return at, nil
 }
 
 // DigestDue reports whether a digest has not been sent yet today (UTC).
-func (c *SupabaseClient) DigestDue(ctx context.Context, now time.Time) (bool, error) {
-	last, err := c.LastDigestAt(ctx)
+func (c *SupabaseClient) DigestDue(ctx context.Context, workspaceID string, now time.Time) (bool, error) {
+	last, err := c.LastDigestAt(ctx, workspaceID)
 	if err != nil {
 		return false, err
 	}
@@ -124,7 +137,7 @@ func (c *SupabaseClient) DigestDue(ctx context.Context, now time.Time) (bool, er
 // RecordDigest records that today's digest went out. It is the same audit trail
 // the rest of the admin surface uses, and it is what makes "once per day"
 // survive a restart.
-func (c *SupabaseClient) RecordDigest(ctx context.Context, d *Digest) error {
+func (c *SupabaseClient) RecordDigest(ctx context.Context, workspaceID string, d *Digest) error {
 	details, err := json.Marshal(map[string]any{
 		"since":                d.Since.UTC().Format(time.RFC3339),
 		"stale_importers":      d.StaleImporterCount,

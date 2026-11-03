@@ -90,6 +90,7 @@ func firstLine(s string) string {
 func TestCompanyQueryRejectsConflictingLicenceFilters(t *testing.T) {
 	c := &SupabaseClient{}
 	_, err := c.FindCompanies(context.Background(), CompanyQuery{
+		WorkspaceID:    "00000000-0000-0000-0000-000000000000",
 		HasLicense:     true,
 		MissingLicense: true,
 	})

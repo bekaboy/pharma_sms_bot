@@ -14,7 +14,12 @@ import (
 // CompanyID empty means every organisation, which is what "which supplier
 // stocks Paracetamol 500mg?" needs. The remaining fields are the catalogue
 // filter chips.
+//
+// WorkspaceID scopes the query to one admin's tenant. Every admin handler
+// must set this; an empty value is treated as "no results" rather than
+// "all workspaces" to fail closed on lookup errors.
 type ProductQuery struct {
+	WorkspaceID string
 	Search      string
 	CompanyID   string
 	ProductIDs  []string
@@ -40,10 +45,16 @@ type ProductQuery struct {
 // and ordered by name, so a single organisation with a few hundred products
 // produced a message that exceeded Telegram's limit and failed to send.
 func (c *SupabaseClient) FindProducts(ctx context.Context, q ProductQuery) (Page[MedicineListItem], error) {
+	if strings.TrimSpace(q.WorkspaceID) == "" {
+		return NewPage([]MedicineListItem{}, 0, q.Offset, q.Limit), nil
+	}
 	offset, limit := NormalizePage(q.Offset, q.Limit)
 
 	where := []string{"1 = 1"}
 	args := []any{}
+
+	args = append(args, q.WorkspaceID)
+	where = append(where, fmt.Sprintf("co.workspace_id = $%d", len(args)))
 
 	if id := strings.TrimSpace(q.CompanyID); id != "" {
 		args = append(args, id)
@@ -140,13 +151,13 @@ type ProductSearchResult struct {
 	Score     float64 `json:"score"`
 }
 
-func (c *SupabaseClient) SearchProducts(ctx context.Context, query string, offset, limit int) (Page[ProductSearchResult], error) {
+func (c *SupabaseClient) SearchProducts(ctx context.Context, workspaceID, query string, offset, limit int) (Page[ProductSearchResult], error) {
 	query = strings.TrimSpace(query)
-	if query == "" {
+	if query == "" || strings.TrimSpace(workspaceID) == "" {
 		return NewPage([]ProductSearchResult{}, 0, offset, limit), nil
 	}
 
-	page, err := c.FindProducts(ctx, ProductQuery{Search: query, Offset: offset, Limit: limit})
+	page, err := c.FindProducts(ctx, ProductQuery{WorkspaceID: workspaceID, Search: query, Offset: offset, Limit: limit})
 	if err != nil {
 		return Page[ProductSearchResult]{}, err
 	}
@@ -161,7 +172,7 @@ func (c *SupabaseClient) SearchProducts(ctx context.Context, query string, offse
 		return NewPage([]ProductSearchResult{}, page.Total, page.Offset, page.Limit), nil
 	}
 
-	scores, err := c.closestProductScores(ctx, query, 8)
+	scores, err := c.closestProductScores(ctx, workspaceID, query, 8)
 	if err != nil {
 		return Page[ProductSearchResult]{}, err
 	}
@@ -189,7 +200,10 @@ type productScore struct {
 	score float64
 }
 
-func (c *SupabaseClient) closestProductScores(ctx context.Context, query string, limit int) ([]productScore, error) {
+func (c *SupabaseClient) closestProductScores(ctx context.Context, workspaceID, query string, limit int) ([]productScore, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, nil
+	}
 	rows, err := c.pool.Query(ctx, `
 		SELECT m.id,
 		       GREATEST(
@@ -201,14 +215,15 @@ func (c *SupabaseClient) closestProductScores(ctx context.Context, query string,
 		       ) AS score
 		  FROM medicines m
 		  JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
-		 WHERE similarity(m.name, $1) >= $2
-		    OR similarity(COALESCE(m.brand,''), $1) >= $2
-		    OR similarity(COALESCE(m.generic_name,''), $1) >= $2
-		    OR similarity(COALESCE(m.equipment_info,''), $1) >= $2
-		    OR similarity(COALESCE(m.raw_text,''), $1) >= $2
+		 WHERE co.workspace_id = $4
+		   AND (similarity(m.name, $1) >= $2
+		        OR similarity(COALESCE(m.brand,''), $1) >= $2
+		        OR similarity(COALESCE(m.generic_name,''), $1) >= $2
+		        OR similarity(COALESCE(m.equipment_info,''), $1) >= $2
+		        OR similarity(COALESCE(m.raw_text,''), $1) >= $2)
 		 ORDER BY score DESC, m.name
 		 LIMIT $3
-	`, query, 0.15, limit)
+	`, query, 0.15, limit, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -296,16 +311,19 @@ func (c *SupabaseClient) RawTextsForProducts(ctx context.Context, productIDs []s
 }
 
 // ProductByShortID resolves a product from the short id used in callback_data.
-func (c *SupabaseClient) ProductByShortID(ctx context.Context, shortID string) (*MedicineListItem, error) {
+func (c *SupabaseClient) ProductByShortID(ctx context.Context, workspaceID, shortID string) (*MedicineListItem, error) {
 	normalized := NormalizeShortID(shortID)
 	if err := ValidateShortID(normalized); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, ErrWorkspaceRequired
 	}
 
 	return scanMedicine(c.pool.QueryRow(ctx, `
 		SELECT`+medicineColumns+`
 		  FROM medicines m
 		  JOIN companies co ON co.id = m.company_id AND co.deleted_at IS NULL
-		 WHERE m.short_id = $1
-	`, normalized))
+		 WHERE m.short_id = $1 AND co.workspace_id = $2
+	`, normalized, workspaceID))
 }

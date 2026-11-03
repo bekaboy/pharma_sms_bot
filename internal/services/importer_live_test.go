@@ -113,7 +113,7 @@ func TestImporterSelfServiceBoundaries(t *testing.T) {
 	if offersContain(t, c, companyID, created.ID) {
 		t.Fatal("paused importer must not appear in approved offers")
 	}
-	profile, err := c.LoadCompanyProfile(ctx, companyID)
+	profile, err := c.LoadCompanyProfile(ctx, liveWorkspaceID(t, c), companyID)
 	if err != nil {
 		t.Fatalf("load profile: %v", err)
 	}
@@ -140,7 +140,7 @@ func productStatus(t *testing.T, c *SupabaseClient, id string) string {
 
 func offersContain(t *testing.T, c *SupabaseClient, importerID, productID string) bool {
 	t.Helper()
-	offers, err := c.ListApprovedOffers(context.Background(), importerID, 50)
+	offers, err := c.ListApprovedOffers(context.Background(), liveWorkspaceID(t, c), importerID, 50)
 	if err != nil {
 		t.Fatalf("list offers: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestOrgInviteConsume(t *testing.T) {
 	if _, err := c.ConsumeOrgInvite(ctx, token, chatID); err != nil {
 		t.Fatalf("first consume: %v", err)
 	}
-	profile, err := c.LoadCompanyProfile(ctx, companyID)
+	profile, err := c.LoadCompanyProfile(ctx, liveWorkspaceID(t, c), companyID)
 	if err != nil || profile.TelegramChatID != chatID {
 		t.Fatalf("company not bound: %v chat=%d", err, profile.TelegramChatID)
 	}

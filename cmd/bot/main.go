@@ -67,6 +67,14 @@ func main() {
 	if err := supabase.EnsureAPIUser(context.Background(), cfg.EventsQueueUserID, cfg.HTTPSMSAPIKey); err != nil {
 		log.Printf("WARNING: could not prepare the httpSMS API user: %v", err)
 	}
+
+	// Each workspace sends as its own httpSMS user, so every workspace needs a
+	// user row and an API key. Creating them here (rather than during the first
+	// send) means a missing key is visible at boot. Existing keys are never
+	// rotated: Admin A's system-user-api-key must survive untouched.
+	if err := supabase.EnsureWorkspaceUsers(context.Background()); err != nil {
+		log.Printf("WARNING: could not prepare workspace httpSMS users: %v", err)
+	}
 	supabase.WarnIfCannotSend(context.Background())
 
 	// Admin authorisation is set up before the bot exists: seeding the staff
@@ -221,7 +229,12 @@ func main() {
 	// Validate the channel-owning organisation once. A stale id would otherwise
 	// fail only when an operator tried to post.
 	if id := strings.TrimSpace(cfg.SenderOrgID); id != "" {
-		if profile, err := supabase.LoadCompanyProfile(context.Background(), id); err != nil {
+		// SENDER_ORG_ID is a single legacy setting, so it belongs to the oldest
+		// workspace. Per-workspace channels resolve from the sender's own org.
+		ws, wsErr := supabase.DefaultWorkspaceID(context.Background())
+		if wsErr != nil {
+			log.Printf("WARNING: SENDER_ORG_ID %s cannot be checked: %v", id, wsErr)
+		} else if profile, err := supabase.LoadCompanyProfile(context.Background(), ws, id); err != nil {
 			log.Printf("WARNING: SENDER_ORG_ID %s cannot be loaded: %v", id, err)
 		} else if !services.ValidSenderOrgType(profile.OrgType) {
 			log.Printf("WARNING: SENDER_ORG_ID %s has org_type %q; channel posts must be owned by the operator or a distributor", id, profile.OrgType)
@@ -261,9 +274,9 @@ func main() {
 	// (the guided company setup and product builder) as well as the company
 	// flow.
 	adminHandler := handlers.NewAdminHandler(bot, supabase, fsmManager, authorizer, r2, *cfg, telegramSender, httpsms)
-	if strings.TrimSpace(cfg.HTTPSMSAPIURL) != "" && cfg.ContactsAPIKey() != "" {
-		adminHandler.WithBulkCSVClient(services.NewBulkCSVClient(cfg.HTTPSMSAPIURL, cfg.ContactsAPIKey()))
-	}
+	// The contact-library client is built per workspace from that workspace's
+	// own API key; a single global client would expose one admin's uploaded CSV
+	// files to the other.
 	adminHandler.RegisterRoutes()
 	adminHandler.WithBuyerHandler(buyerHandler)
 	// The importer flow reuses the admin product builder, and the builder needs

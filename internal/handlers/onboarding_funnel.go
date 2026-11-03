@@ -83,7 +83,7 @@ func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
 		if err := respond(); err != nil {
 			return err
 		}
-		comp, err := h.supabase.ResolveCompany(ctx, arg)
+		comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), arg)
 		if err != nil {
 			return c.Send("That organisation is no longer available. Press the button again.",
 				errorButtons(dashHome), tb.ModeMarkdown)
@@ -101,7 +101,7 @@ func (h *AdminHandler) handleOnboardingChoice(c tb.Context, data string) error {
 		if err := respond(); err != nil {
 			return err
 		}
-		comp, err := h.supabase.ResolveCompany(ctx, arg)
+		comp, err := h.supabase.ResolveCompany(ctx, h.workspaceID(c), arg)
 		if err != nil {
 			return c.Send("That organisation is no longer available. Press the button again.",
 				errorButtons(dashHome), tb.ModeMarkdown)
@@ -263,7 +263,7 @@ func (h *AdminHandler) renderReadyReview(c tb.Context, ctx context.Context) erro
 	if !ok {
 		return h.noOrgMessage(c)
 	}
-	profile, err := h.supabase.LoadCompanyProfile(ctx, org.ID)
+	profile, err := h.supabase.LoadCompanyProfile(ctx, h.workspaceID(c), org.ID)
 	if err != nil {
 		return c.Send("❌ Could not load the organisation: " + err.Error())
 	}

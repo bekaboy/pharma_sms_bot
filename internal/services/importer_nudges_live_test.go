@@ -9,6 +9,7 @@ import (
 func TestImporterNudgeEligibilityAndVerification(t *testing.T) {
 	c := liveClient(t)
 	ctx := context.Background()
+	ws := liveWorkspaceID(t, c)
 	staleID := createLiveCompany(t, c, "zz-nudge-stale")
 	freshID := createLiveCompany(t, c, "zz-nudge-fresh")
 	if _, err := c.Pool().Exec(ctx, `
@@ -28,7 +29,7 @@ func TestImporterNudgeEligibilityAndVerification(t *testing.T) {
 		t.Fatalf("mark fresh: %v", err)
 	}
 
-	importers, err := c.ListImporters(ctx, 200)
+	importers, err := c.ListImporters(ctx, ws, 200)
 	if err != nil {
 		t.Fatalf("list importers: %v", err)
 	}
@@ -42,7 +43,7 @@ func TestImporterNudgeEligibilityAndVerification(t *testing.T) {
 		t.Fatalf("/importer list is missing the fixture: %+v", importers)
 	}
 
-	stale, err := c.StaleImporters(ctx, 30*24*time.Hour, 100)
+	stale, err := c.StaleImporters(ctx, ws, 30*24*time.Hour, 100)
 	if err != nil {
 		t.Fatalf("stale importers: %v", err)
 	}
@@ -79,11 +80,11 @@ func TestImporterNudgeEligibilityAndVerification(t *testing.T) {
 		t.Fatalf("verified audit rows = %d", audit)
 	}
 
-	if last, err := c.LastNudgeAt(ctx, staleID); err != nil || last != nil {
+	if last, err := c.LastNudgeAt(ctx, ws, staleID); err != nil || last != nil {
 		t.Fatalf("unexpected previous nudge: %v, %v", last, err)
 	}
-	c.RecordImporterNudge(ctx, staleID, 0)
-	last, err := c.LastNudgeAt(ctx, staleID)
+	c.RecordImporterNudge(ctx, ws, staleID, 0)
+	last, err := c.LastNudgeAt(ctx, ws, staleID)
 	if err != nil || last == nil {
 		t.Fatalf("scheduler nudge was not recorded: %v, %v", last, err)
 	}

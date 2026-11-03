@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -15,22 +16,26 @@ type Lead struct {
 }
 
 // RecentLeads returns the latest quotes, callbacks, interests, replies and
-// opt-outs across every organisation.
-func (c *SupabaseClient) RecentLeads(ctx context.Context, limit int) ([]Lead, error) {
+// opt-outs for one workspace.
+func (c *SupabaseClient) RecentLeads(ctx context.Context, workspaceID string, limit int) ([]Lead, error) {
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, nil
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 20
 	}
 	rows, err := c.pool.Query(ctx, `
-		SELECT ce.event_type, co.name, COALESCE(NULLIF(b.name, ''), ''), 
+		SELECT ce.event_type, co.name, COALESCE(NULLIF(b.name, ''), ''),
 		       COALESCE(NULLIF(ce.phone, ''), NULLIF(b.phone_number, ''), ''),
 		       ce.created_at
 		  FROM customer_events ce
 		  JOIN companies co ON co.id = ce.company_id
 		  LEFT JOIN buyers b ON b.id = ce.buyer_id
-		 WHERE ce.event_type IN ($1,$2,$3,$4,$5)
+		 WHERE co.workspace_id = $1
+		   AND ce.event_type IN ($2,$3,$4,$5,$6)
 		 ORDER BY ce.created_at DESC
-		 LIMIT $6
-	`, EventQuoteRequested, EventCallbackRequested, EventInterest,
+		 LIMIT $7
+	`, workspaceID, EventQuoteRequested, EventCallbackRequested, EventInterest,
 		EventReplyReceived, EventConsentWithdrawn, limit)
 	if err != nil {
 		return nil, err

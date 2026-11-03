@@ -117,6 +117,7 @@ type Company struct {
 	APIKey         string    `json:"api_key"`
 	InviteCode     string    `json:"invite_code"`
 	CreatedAt      time.Time `json:"created_at"`
+	WorkspaceID    string    `json:"workspace_id"`
 }
 
 // GetCompanyByInviteCode resolves an organisation from its invite code.

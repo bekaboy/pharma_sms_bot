@@ -330,12 +330,11 @@ func (c *SupabaseClient) TouchBuyerContacted(ctx context.Context, buyerID string
 	return err
 }
 
-// FindCompanyForContact resolves the organisation a reply belongs to.
-//
-// The buyers table is the join between a contact and the organisation marketing
-// to them. Where a number appears under several organisations, the most
-// recently added record wins: that is the one the operator is working with.
-func (c *SupabaseClient) FindCompanyForContact(ctx context.Context, contact string) (*Company, error) {
+// FindCompanyForContactAnyWorkspace resolves a contact's organisation across
+// all workspaces. This is used when a contact self-links via SMS: they are not
+// an admin, so we don't have a workspace context, but the phone number itself
+// uniquely identifies the buyer record.
+func (c *SupabaseClient) FindCompanyForContactAnyWorkspace(ctx context.Context, contact string) (*Company, error) {
 	contact = strings.TrimSpace(contact)
 	if contact == "" {
 		return nil, nil
@@ -350,6 +349,38 @@ func (c *SupabaseClient) FindCompanyForContact(ctx context.Context, contact stri
 		 ORDER BY b.created_at DESC
 		 LIMIT 1
 	`, contact).Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey,
+		&comp.InviteCode, &comp.CreatedAt)
+	if errors.Is(err, errNoRowsSentinel) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &comp, nil
+}
+
+// FindCompanyForContact resolves the organisation a reply belongs to.
+//
+// The buyers table is the join between a contact and the organisation marketing
+// to them. Where a number appears under several organisations, the most
+// recently added record wins: that is the one the operator is working with.
+// The workspace predicate keeps an identical phone number on the other admin's
+// list out of the result entirely.
+func (c *SupabaseClient) FindCompanyForContact(ctx context.Context, workspaceID, contact string) (*Company, error) {
+	contact = strings.TrimSpace(contact)
+	if contact == "" || strings.TrimSpace(workspaceID) == "" {
+		return nil, nil
+	}
+
+	var comp Company
+	err := c.pool.QueryRow(ctx, `
+		SELECT co.id, co.name, COALESCE(co.telegram_chat_id, 0), co.api_key, co.invite_code, co.created_at
+		  FROM buyers b
+		  JOIN companies co ON co.id = b.company_id AND co.deleted_at IS NULL
+		 WHERE b.phone_number = $1 AND co.workspace_id = $2
+		 ORDER BY b.created_at DESC
+		 LIMIT 1
+	`, contact, workspaceID).Scan(&comp.ID, &comp.Name, &comp.TelegramChatID, &comp.APIKey,
 		&comp.InviteCode, &comp.CreatedAt)
 	if errors.Is(err, errNoRowsSentinel) {
 		return nil, nil
