@@ -212,3 +212,144 @@ func (c *HTTPSMSClient) HealthCheck(ctx context.Context) error {
 	}
 	return nil
 }
+
+// RetryMessage requeues a failed or expired message via the API.
+// POST /v1/messages/:messageID/retry
+func (c *HTTPSMSClient) RetryMessage(ctx context.Context, messageID string) (*SMSSendResponse, error) {
+	jsonData, err := json.Marshal(map[string]string{})
+	if err != nil {
+		return nil, fmt.Errorf("marshal: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/messages/"+messageID+"/retry", bytes.NewBuffer(jsonData))
+	if err != nil {
+		return nil, fmt.Errorf("new request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-api-key", c.apiKey)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, &TransportError{Err: fmt.Errorf("do request: %w", err)}
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, &TransportError{Err: fmt.Errorf("read body: %w", err)}
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, classifyHTTPSMSError(resp.StatusCode, body)
+	}
+
+	var result SMSSendResponse
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, httpStatusErrorf(http.StatusBadGateway,
+			"unreadable response (body=%s): %v", summarise(body), err)
+	}
+	return &result, nil
+}
+
+// WorkspaceStats holds aggregated statistics for a workspace.
+type WorkspaceStats struct {
+	OrgsActive       int
+	OrgsPending      int
+	OrgsSuspended    int
+	ProductsTotal    int
+	ProductsApproved int
+	ProductsPending  int
+	ProductsRejected int
+	MessagesSent7d   int
+	MessagesFailed7d int
+	MessagesPending  int
+	OptOuts7d        int
+	PendingApprovals int
+	CsvFiles         int
+	CsvContacts      int
+}
+
+// GetStats fetches workspace statistics from the API.
+// GET /v1/stats
+func (c *HTTPSMSClient) GetStats(ctx context.Context) (*WorkspaceStats, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/stats", nil)
+	if err != nil {
+		return nil, fmt.Errorf("new request: %w", err)
+	}
+	req.Header.Set("x-api-key", c.apiKey)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, &TransportError{Err: fmt.Errorf("do request: %w", err)}
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, &TransportError{Err: fmt.Errorf("read body: %w", err)}
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, classifyHTTPSMSError(resp.StatusCode, body)
+	}
+
+	var result struct {
+		Data WorkspaceStats `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, httpStatusErrorf(http.StatusBadGateway,
+			"unreadable response (body=%s): %v", summarise(body), err)
+	}
+	return &result.Data, nil
+}
+
+// WebhookTestPayload represents one inbound webhook payload for testing.
+type WebhookTestPayload struct {
+	MessageID   string    `json:"message_id"`
+	From        string    `json:"from"`
+	To          string    `json:"to"`
+	Content     string    `json:"content"`
+	WorkspaceID string    `json:"workspace_id"`
+	ReceivedAt  time.Time `json:"received_at"`
+}
+
+// GetWebhookTest fetches recent inbound webhook payloads for testing.
+// GET /v1/webhook/test?limit=N
+func (c *HTTPSMSClient) GetWebhookTest(ctx context.Context, limit int) ([]WebhookTestPayload, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/v1/webhook/test", nil)
+	if err != nil {
+		return nil, fmt.Errorf("new request: %w", err)
+	}
+	q := req.URL.Query()
+	q.Set("limit", fmt.Sprintf("%d", limit))
+	req.URL.RawQuery = q.Encode()
+	req.Header.Set("x-api-key", c.apiKey)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, &TransportError{Err: fmt.Errorf("do request: %w", err)}
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+	if err != nil {
+		return nil, &TransportError{Err: fmt.Errorf("read body: %w", err)}
+	}
+
+	if resp.StatusCode >= 400 {
+		return nil, classifyHTTPSMSError(resp.StatusCode, body)
+	}
+
+	var result struct {
+		Data []WebhookTestPayload `json:"data"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, httpStatusErrorf(http.StatusBadGateway,
+			"unreadable response (body=%s): %v", summarise(body), err)
+	}
+	return result.Data, nil
+}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,6 +79,7 @@ func (h *AdminHandler) renderOrgReportPicker(c tb.Context, offset int) error {
 		offset = 0
 	}
 	page, err := h.supabase.FindCompanies(context.Background(), services.CompanyQuery{
+		WorkspaceID:      h.workspaceID(c),
 		IncludeSuspended: true,
 		Offset:           offset,
 		Limit:            services.DefaultPageSize,
@@ -448,4 +450,114 @@ func (h *AdminHandler) handleDigestCommand(c tb.Context) error {
 		return c.Send("Could not send the digest: " + err.Error())
 	}
 	return c.Send("✅ Digest sent to the admin chats.")
+}
+
+// handleRetry retries a failed or expired message by message ID.
+// Usage: /retry <message_id>
+func (h *AdminHandler) handleRetry(c tb.Context) error {
+	ctx := context.Background()
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	a := args(c)
+	if len(a) < 1 {
+		return c.Send("Usage: /retry <message_id>")
+	}
+	messageID := a[0]
+
+	// Get the message from the API
+	_, apiKey, _, err := h.supabase.WorkspaceSender(ctx, ws)
+	if err != nil {
+		return c.Send("Could not resolve workspace credentials: " + err.Error())
+	}
+	if apiKey == "" {
+		return c.Send("Workspace has no API key configured.")
+	}
+
+	client := services.NewHTTPSMSClient(h.cfg.HTTPSMSAPIURL, apiKey, "")
+	resp, err := client.RetryMessage(ctx, messageID)
+	if err != nil {
+		return c.Send("Retry failed: " + err.Error())
+	}
+	return c.Send("✅ Message " + resp.ID + " queued for retry.\nStatus: " + resp.Status)
+}
+
+// handleStats shows workspace statistics.
+// Usage: /stats
+func (h *AdminHandler) handleStats(c tb.Context) error {
+	ctx := context.Background()
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+
+	// Get stats from the API
+	_, apiKey, _, err := h.supabase.WorkspaceSender(ctx, ws)
+	if err != nil {
+		return c.Send("Could not resolve workspace credentials: " + err.Error())
+	}
+	if apiKey == "" {
+		return c.Send("Workspace has no API key configured.")
+	}
+
+	client := services.NewHTTPSMSClient(h.cfg.HTTPSMSAPIURL, apiKey, "")
+	stats, err := client.GetStats(ctx)
+	if err != nil {
+		return c.Send("Could not fetch stats: " + err.Error())
+	}
+
+	text := "📊 *Workspace Statistics*\n\n" +
+		"*Organisations:* " + strconv.Itoa(stats.OrgsActive) + " active, " + strconv.Itoa(stats.OrgsPending) + " pending, " + strconv.Itoa(stats.OrgsSuspended) + " suspended\n" +
+		"*Products:* " + strconv.Itoa(stats.ProductsTotal) + " total (" + strconv.Itoa(stats.ProductsApproved) + " approved, " + strconv.Itoa(stats.ProductsPending) + " pending, " + strconv.Itoa(stats.ProductsRejected) + " rejected)\n" +
+		"*Messages (7 days):* " + strconv.Itoa(stats.MessagesSent7d) + " sent, " + strconv.Itoa(stats.MessagesFailed7d) + " failed, " + strconv.Itoa(stats.MessagesPending) + " pending\n" +
+		"*Opt-outs (7 days):* " + strconv.Itoa(stats.OptOuts7d) + "\n" +
+		"*Pending approvals:* " + strconv.Itoa(stats.PendingApprovals) + "\n" +
+		"*CSV files:* " + strconv.Itoa(stats.CsvFiles) + " (" + strconv.Itoa(stats.CsvContacts) + " contacts)\n"
+	return c.Send(text, tb.ModeMarkdown)
+}
+
+// handleWebhookTest shows recent inbound webhook payloads.
+// Usage: /webhook/test [limit]
+func (h *AdminHandler) handleWebhookTest(c tb.Context) error {
+	ctx := context.Background()
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+	a := args(c)
+	limit := 10
+	if len(a) > 0 {
+		if n, err := strconv.Atoi(a[0]); err == nil && n > 0 && n <= 50 {
+			limit = n
+		}
+	}
+
+	_, apiKey, _, err := h.supabase.WorkspaceSender(ctx, ws)
+	if err != nil {
+		return c.Send("Could not resolve workspace credentials: " + err.Error())
+	}
+	if apiKey == "" {
+		return c.Send("Workspace has no API key configured.")
+	}
+
+	client := services.NewHTTPSMSClient(h.cfg.HTTPSMSAPIURL, apiKey, "")
+	payloads, err := client.GetWebhookTest(ctx, limit)
+	if err != nil {
+		return c.Send("Could not fetch webhook test data: " + err.Error())
+	}
+
+	if len(payloads) == 0 {
+		return c.Send("No inbound webhook payloads found.")
+	}
+
+	var b strings.Builder
+	b.WriteString("🔍 *Last " + strconv.Itoa(len(payloads)) + " inbound webhook payloads:*\n\n")
+	for i, p := range payloads {
+		b.WriteString(strconv.Itoa(i+1) + ". *" + p.From + "* → " + p.To + "\n")
+		b.WriteString("   Content: " + escapeMD(p.Content) + "\n")
+		b.WriteString("   Workspace: " + p.WorkspaceID + "\n")
+		b.WriteString("   Time: " + p.ReceivedAt.Format("2006-01-02 15:04:05") + "\n\n")
+	}
+	return c.Send(b.String(), tb.ModeMarkdown)
 }
