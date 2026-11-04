@@ -39,11 +39,12 @@ func NewHTTPSMSClient(baseURL, apiKey, from string) *HTTPSMSClient {
 // groups and filters on it but does not deduplicate -- so the bot's own ledger
 // claim remains the real guard against sending twice.
 type SMSSendRequest struct {
-	From      string `json:"from"`
-	To        string `json:"to"`
-	Content   string `json:"content"`
-	Encrypted bool   `json:"encrypted,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	From      string     `json:"from"`
+	To        string     `json:"to"`
+	Content   string     `json:"content"`
+	Encrypted bool       `json:"encrypted,omitempty"`
+	RequestID string     `json:"request_id,omitempty"`
+	SendAt    *time.Time `json:"send_at,omitempty"`
 }
 
 type SMSSendResponse struct {
@@ -63,7 +64,13 @@ type SMSSendResponse struct {
 // message handed to the API can be tied back to the recipient record that
 // produced it.
 func (c *HTTPSMSClient) SendSMS(ctx context.Context, to, content, requestID string) (*SMSSendResponse, error) {
-	return c.send(ctx, SMSSendRequest{From: c.from, To: to, Content: content, RequestID: requestID})
+	return c.SendScheduled(ctx, to, content, requestID, nil)
+}
+
+// SendScheduled posts a message with an optional scheduled send time.
+// If sendAt is nil, the message is sent immediately.
+func (c *HTTPSMSClient) SendScheduled(ctx context.Context, to, content, requestID string, sendAt *time.Time) (*SMSSendResponse, error) {
+	return c.send(ctx, SMSSendRequest{From: c.from, To: to, Content: content, RequestID: requestID, SendAt: sendAt})
 }
 
 func (c *HTTPSMSClient) send(ctx context.Context, payload SMSSendRequest) (*SMSSendResponse, error) {

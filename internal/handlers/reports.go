@@ -561,3 +561,67 @@ func (h *AdminHandler) handleWebhookTest(c tb.Context) error {
 	}
 	return c.Send(b.String(), tb.ModeMarkdown)
 }
+
+
+// handleSendCommand sends a message immediately or schedules it for later.
+// Usage: /send [at <RFC3339_time>] <contact> <message>
+// Examples:
+//   /send +251911223344 Hello world
+//   /send at 2026-11-05T09:00:00Z +251911223344 Hello world
+func (h *AdminHandler) handleSendCommand(c tb.Context) error {
+	ctx := context.Background()
+	ws, ok := h.requireWorkspace(c)
+	if !ok {
+		return nil
+	}
+
+	a := args(c)
+	if len(a) < 2 {
+		return c.Send("Usage: /send [at <RFC3339_time>] <contact> <message>")
+	}
+
+	var sendAt *time.Time
+	contactIdx := 0
+
+	if a[0] == "at" && len(a) >= 4 {
+		if t, err := time.Parse(time.RFC3339, a[1]); err == nil {
+			sendAt = &t
+			contactIdx = 2
+		} else {
+			return c.Send("Invalid time format. Use RFC3339 (e.g., 2026-11-05T09:00:00Z)")
+		}
+	}
+
+	if contactIdx+1 >= len(a) {
+		return c.Send("Usage: /send [at <RFC3339_time>] <contact> <message>")
+	}
+
+	contact := a[contactIdx]
+	message := strings.Join(a[contactIdx+1:], " ")
+
+	_, apiKey, _, err := h.supabase.WorkspaceSender(ctx, ws)
+	if err != nil {
+		return c.Send("Could not resolve workspace credentials: " + err.Error())
+	}
+	if apiKey == "" {
+		return c.Send("Workspace has no API key configured.")
+	}
+
+	client := services.NewHTTPSMSClient(h.cfg.HTTPSMSAPIURL, apiKey, "")
+	var resp *services.SMSSendResponse
+	if sendAt != nil {
+		resp, err = client.SendScheduled(ctx, contact, message, fmt.Sprintf("bot-send-%d", time.Now().Unix()), sendAt)
+	} else {
+		resp, err = client.SendSMS(ctx, contact, message, fmt.Sprintf("bot-send-%d", time.Now().Unix()))
+	}
+	if err != nil {
+		return c.Send("Send failed: " + err.Error())
+	}
+
+	if sendAt != nil {
+		return c.Send("✅ Message scheduled for " + sendAt.Format(time.RFC3339) + "\nID: " + resp.ID + "\nStatus: " + resp.Status)
+	}
+	return c.Send("✅ Message sent\nID: " + resp.ID + "\nStatus: " + resp.Status)
+}
+
+

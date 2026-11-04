@@ -205,6 +205,7 @@ func (h *AdminHandler) RegisterRoutes() {
 	h.bot.Handle("/retry", g(h.handleRetry))
 	h.bot.Handle("/stats", g(h.handleStats))
 	h.bot.Handle("/webhook/test", g(h.handleWebhookTest))
+	h.bot.Handle("/send", g(h.handleSendCommand))
 }
 
 // args returns the words after the command, e.g. /org approve CODE -> ["approve","CODE"]
