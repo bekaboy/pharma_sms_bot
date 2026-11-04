@@ -51,6 +51,11 @@ const helpText = `📖 *Commands*
 ` + "`/stats`" + ` — workspace statistics (phones, messages, CSV)
 ` + "`/retry <id>`" + ` — retry a failed/expired message
 ` + "`/webhook/test`" + ` — recent inbound webhook payloads
+` + "`/send`" + ` — send SMS now or schedule (see /help send)
+
+*Messaging*
+` + "`/send <contact> <msg>`" + ` — send SMS immediately
+` + "`/send at <RFC3339> <contact> <msg>`" + ` — schedule SMS for later
 
 *What the system guarantees*
 • Consent is per channel: an SMS opt-in is not a Telegram opt-in
