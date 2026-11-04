@@ -48,6 +48,9 @@ const helpText = `📖 *Commands*
 *People and system*
 ` + "`/staff`" + ` — admins
 ` + "`/digest`" + ` — send today's operator summary now
+` + "`/stats`" + ` — workspace statistics (phones, messages, CSV)
+` + "`/retry <id>`" + ` — retry a failed/expired message
+` + "`/webhook/test`" + ` — recent inbound webhook payloads
 
 *What the system guarantees*
 • Consent is per channel: an SMS opt-in is not a Telegram opt-in
